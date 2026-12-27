@@ -378,8 +378,10 @@ Choose **Browser** in the session panel menu or **Machines → New tab → Brows
 Enter a port such as `5173` or a URL like `http://localhost:5173/app?q=1#top`.
 HTTP links to `localhost`, `127.0.0.1` and `[::1]` in chat and workspace terminals
 open on the machine that owns the link, not on the device running your browser.
-In portrait, **Expand browser** and **Restore split view** switch between the
-full panel and the conversation without reloading the page. Use **Open in new
+Use **Panel actions (⋯)** to open or close tabs. Tabs appear in the header
+when more than one is open. In portrait, the same menu's **Expand browser**
+and **Restore split view** switch between the full panel and the conversation
+without reloading the page. Use **Open in new
 tab** for sites that disallow embedding. Close a preview tab
 to release its connection without stopping the local service.
 
@@ -442,8 +444,11 @@ sync or a GitHub Issues integration.
 
 Resource commands support `--json`, `--server <url>` and `--token-file <path>`.
 `--local` targets the daemon for sessions and machines; project planning and Teams
-use the server. Sessions can be targeted by native ID or any unique ID match;
-ambiguous targets fail without dispatching.
+use the server. For every session argument, use the case-sensitive eight-character
+ID from `erga session list` or **Copy session ID** in the browser. Text and JSON
+use the same ID, including issue links, launches and delivery receipts. Native
+IDs, partial matches and ambiguous IDs are rejected. Machine IDs, command UUIDs
+and generations are unchanged.
 
 <details open>
 <summary><strong>Projects, milestones &amp; issues</strong></summary>
@@ -463,7 +468,7 @@ erga milestone update <id> --position 1
 erga issue create "Check retries" --milestone <id> --labels api,tests --json
 erga issue list --milestone <id> --status Todo
 erga issue info <key> --json
-erga issue update <key> --session <full-session-id> --revision <revision>
+erga issue update <key> --session <session> --revision <revision>
 erga issue update <key> --lead-session <linked-session-id> --revision <revision>
 erga issue update <key> --status "In progress" --revision <revision>
 erga issue comment <key> "Verified retry behavior"
@@ -501,8 +506,15 @@ also reports `sessionRole` (`lead` or `collaborator`). For a recognized
 collaborator the CLI allows comments but refuses issue updates and deletion.
 This prevents accidental edits, not a separate authorization boundary.
 
+When the erga skill creates a sub-issue, it starts and links a separate lead
+session by default. Ask for records only to skip the launch, or name an existing
+assignee. For shared work on one issue, add a collaborator instead. The skill
+dispatches ready work when execution is requested; the parent lead reviews and
+integrates results. Running `erga issue create --parent` directly only creates
+the record.
+
 Use a milestone UUID and an issue number or its displayed key. `issue update`
-can link a full session ID (`--session`), parent (`--parent`) or dependency
+can link a session by its eight-character ID (`--session`), parent (`--parent`) or dependency
 (`--blocked-by`). `--labels` replaces the list. An empty string clears a date,
 parent, milestone override or labels. `milestone delete` and `issue delete`
 require `--yes`. Writes read the latest project first; `--revision` also pins

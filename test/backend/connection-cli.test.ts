@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { shortId } from "../../dist/shared/short-id.js";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { execFile } from "node:child_process";
@@ -71,7 +72,9 @@ test("connection CLI checks without sending and sends exact text directly to the
   const cli = async (...args: string[]) => (await execute(process.execPath, [cliPath, ...args], {
     env: { ...process.env, ABR_HOME: home, ABR_SERVER_TOKEN: config.server.token }, timeout: 5000,
   })).stdout;
-  assert.equal(JSON.parse(await cli("conn", "teams", "check", "--json")).connection.status, "connected");
+  const check = JSON.parse(await cli("conn", "teams", "check", "--json"));
+  assert.equal(check.connection.status, "connected");
+  assert.equal(check.connection.sessionId, shortId(connection.sessionId!));
   assert.deepEqual(paths, ["/api/teams/check"]); assert.equal(messages.length, 0);
   assert.match(await cli("conn", "--server", `http://127.0.0.1:${address.port}`, "teams", "check"), /Connection\s+connected/);
   await cli("conn", "teams", "check", "--token-file", tokenPath);
@@ -85,6 +88,7 @@ test("connection CLI checks without sending and sends exact text directly to the
   const text = "/help\nThis is a Teams message, not a Copilot prompt.";
   const receipt = JSON.parse(await cli("conn", "teams", "send", text, "--account", connection.accountId, "--json"));
   assert.equal(receipt.status, "sent");
+  assert.equal(receipt.target, shortId(connection.sessionId!));
   assert.equal(messages[0]?.text, text);
   assert.equal(messages[0]?.sessionId, connection.sessionId);
   assert.equal(messages[0]?.generation, connection.generation);

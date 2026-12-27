@@ -1,14 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type { Command } from "commander";
 import { selectSession } from "./session-cli.js";
-import { printFields, printJson } from "./cli-output.js";
+import { cliSessionRef, printFields, printJson } from "./cli-output.js";
 import { selectMachine, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 import { extensionReloadRequestSchema } from "../protocol/session-extension-protocol.js";
 
 export function registerSessionExtensionCommands(group: Command, clientFor: ClientFactory) {
   const extensions = group.command("extension").description("Loaded session extensions");
   extensions.command("reload").description("Reload all extensions in selected idle sessions (does not install files)")
-    .argument("[sessions...]", "Session IDs or unique matches")
+    .argument("[sessions...]", "Case-sensitive 8-character session IDs")
     .option("--all", "Target all connected extension sessions from one inventory snapshot")
     .option("--machine <machine>", "Restrict --all to a machine ID, hostname or unique ID match")
     .option("--json", "Output JSON")
@@ -28,9 +28,11 @@ export function registerSessionExtensionCommands(group: Command, clientFor: Clie
         commandId: randomUUID(), sessionId: session.id, generation: session.generation,
       })) });
       const reply = await client.reloadExtensions(input);
-      if (options.json) printJson(reply);
+      const results = reply.results.map(result => result.status === "submitted"
+        ? { ...cliSessionRef(result), receipt: cliSessionRef(result.receipt) } : cliSessionRef(result));
+      if (options.json) printJson({ results });
       else {
-        for (const result of reply.results) printFields("Extension reload", [
+        for (const result of results) printFields("Extension reload", [
           ["Session", result.sessionId], ["Generation", result.generation], ["Command", result.commandId],
           ["Status", result.status === "submitted" ? result.receipt.status : result.status],
           ["Detail", result.status === "submitted" ? result.receipt.error ?? result.receipt.output : result.error],

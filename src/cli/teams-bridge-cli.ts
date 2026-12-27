@@ -5,6 +5,7 @@ import type { BridgeRequest } from "../protocol/teams-bridge.js";
 import { configHome } from "../shared/config.js";
 import { readBridgeConfig } from "../teams/bridge-config.js";
 import { display } from "./resource-cli.js";
+import { cliSessionRef } from "./cli-output.js";
 
 interface Options { server?: string; tokenFile?: string; json?: boolean }
 type ClientFactory = (options: Options) => Promise<Pick<ErgaClient, "teamsBridge">>;
@@ -15,7 +16,7 @@ export function registerBridgeCommands(teams: Command, clientFor: ClientFactory)
   async function run(command: Command, query: BridgeRequest) {
     const options = command.optsWithGlobals<Options>();
     const reply = await (await clientFor(options)).teamsBridge(query);
-    display("Teams bridge", reply, options.json);
+    display("Teams bridge", reply.action === "status" ? { ...reply, routes: reply.routes.map(cliSessionRef) } : reply, options.json);
     if ("receipt" in reply && reply.receipt.status !== "sent") process.exitCode = 1;
   }
   bridge.command("login").description("Authorize Graph locally on the erga server host")

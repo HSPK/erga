@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { panelAction } from "./panels.mjs";
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
   expect(response.ok()).toBe(true);
@@ -134,7 +135,7 @@ for (const width of [1440, 390]) test(`returning from agent details preserves th
   const promoted = await original.evaluate(nodes => nodes.at(-1).querySelector(".agent-list-title").textContent);
   rows.find(item => item.displayName === promoted).status = "running";
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "tasks", total: rows.length, truncated: false, rows } });
-  await page.getByRole("button", { name: "Refresh session tools", exact: true }).evaluate(button => button.click());
+  await control(request, "events", { id: PAYMENTS, type: "assistant.message", prefix: "Agent update", count: 1 });
   await expect(list.locator(".agent-list-title").first()).toHaveText(promoted);
   await expect(list.locator(".agent-list-row").first()).toBeFocused();
   expect(await original.evaluate(nodes => nodes.every(node => node.isConnected))).toBe(true);
@@ -212,7 +213,7 @@ for (const width of [1440, 390]) test(`Background reads shell details only while
   await panel.getByRole("button", { name: "Copy command" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("npm run build");
   await update([{ ...shell, status: "completed", completedAt: "2026-11-08T01:00:12Z" }]);
-  await panel.getByRole("button", { name: "Refresh session tools" }).click();
+  await panelAction(page, "Refresh session tools");
   await expect(panel).toContainText("Duration: 12.0 s");
   await expect(panel).toContainText("Basic checks passed");
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -220,7 +221,7 @@ for (const width of [1440, 390]) test(`Background reads shell details only while
   await summary.click();
   await expect(panel).not.toContainText("npm run build");
   const count = (await reads()).length;
-  await panel.getByRole("button", { name: "Refresh session tools" }).click();
+  await panelAction(page, "Refresh session tools");
   await expect(panel).toHaveAttribute("aria-busy", "false");
   expect(await reads()).toHaveLength(count);
 });
@@ -314,7 +315,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   }
   expect(await header.getByRole("heading", { name: "Plan", exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await expect(panel.locator("#session-tools-search")).toHaveCount(0);
-  for (const name of ["Search session tools", "Refresh session tools", ...(width === 1440 ? ["Close session tools"] : [])]) {
+  for (const name of ["Panel actions", "Close session tools"]) {
     await expect(header.getByRole("button", { name, exact: true })).toBeVisible();
     await expect(header.getByRole("button", { name, exact: true })).toBeInViewport();
   }
@@ -327,7 +328,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   await expect(panel.locator('.todo-item-description').first()).toContainText("Check all constraints first.");
   await panel.locator('.todo-item-expandable summary').first().click();
   await page.screenshot({ path: info.outputPath("compact-todo-panel.png"), animations: "disabled" });
-  await header.getByRole("button", { name: "Search session tools", exact: true }).click();
+  await panelAction(page, "Search session tools");
   const search = panel.getByRole("searchbox", { name: "Search Plan", exact: true });
   await expect(search).toBeFocused();
   await search.fill("Updating");
@@ -336,7 +337,7 @@ for (const width of [1440, 390, 320]) test(`panel header search and TODO depende
   await search.press("Escape");
   await expect(panel).toBeVisible();
   await expect(panel.locator(".session-tool-row")).toHaveCount(6);
-  await expect(header.getByRole("button", { name: "Search session tools", exact: true })).toBeFocused();
+  await expect(header.getByRole("button", { name: "Panel actions", exact: true })).toBeFocused();
   await expect(search).toHaveCount(0);
   await open(page, "Scheduled");
   if (width === 1440) {
@@ -636,7 +637,7 @@ for (const width of [1440, 390, 320]) test(`environment panels are read-only, se
   await expect(panel).toContainText("GitHub");
   await expect(panel.locator(".session-tool-row")).toHaveCount(2);
   await expect(panel.locator(".session-tool-dot").first()).toHaveAccessibleName("connected");
-  await panel.getByRole("button", { name: "Search session tools", exact: true }).click();
+  await panelAction(page, "Search session tools");
   await panel.getByRole("searchbox", { name: "Search MCP", exact: true }).fill("optional");
   await expect(panel.locator(".session-tool-row")).toHaveCount(1);
   await expect(panel.locator(".session-tool-dot")).toHaveAccessibleName("disabled");
@@ -674,7 +675,7 @@ test("environment refresh preserves expanded rows and the selected panel survive
   await control(request, "inspection", { id: PAYMENTS, snapshot: { kind: "skills", total: 1, truncated: false, rows: [
     { id: "review", name: "review-code", enabled: false, source: "project", description: "Updated skill description" },
   ] } });
-  await panel.getByRole("button", { name: "Refresh session tools", exact: true }).click();
+  await panelAction(page, "Refresh session tools");
   await expect(panel.locator("details")).toHaveAttribute("open", "");
   await expect(panel.locator(".session-tool-dot")).toHaveAccessibleName("disabled");
   await expect(panel).toContainText("Updated skill description");
@@ -694,7 +695,9 @@ test("unsupported environment capabilities are unavailable rather than an empty 
   const panel = page.locator("#session-tools-panel");
   await expect(panel).toContainText("This session does not expose this panel");
   await expect(panel).not.toContainText("No mcp reported");
-  await expect(panel.getByRole("button", { name: "Refresh session tools", exact: true })).toBeDisabled();
+  await panel.getByRole("button", { name: "Panel actions", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Refresh session tools", exact: true })).toBeDisabled();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Choose session panel", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "MCP", exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -748,7 +751,7 @@ test("task panel tabs and files show delayed progress without covering content",
 
     await open(page, "Agents");
     holdInspect();
-    await panel.getByRole("button", { name: "Refresh session tools", exact: true }).click();
+    await panelAction(page, "Refresh session tools");
     await expect(panel).toHaveAttribute("aria-busy", "true");
     await expectProgress(panel.locator(".list-loading[role='status']"));
     releaseInspect();

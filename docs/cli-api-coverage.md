@@ -6,9 +6,13 @@ to the CLI before this change. All new commands offer human-readable output and
 `--json`; resource groups inherit `--server`, `--local`, `--token-file`.
 Teams and project planning are server-only and inherit `--server`, `--token-file`.
 
+CLI session arguments and output (including JSON) use the case-sensitive
+eight-character ID from `/s/<id>`. HTTP requests and stored bindings still use
+the exact session key from `GET /api/sessions`, not the CLI ID.
+
 | Stable user capability / server API | Before | CLI now |
 | --- | --- | --- |
-| Session inventory: GET `/api/sessions` | list/info | `session list/info` (unchanged) |
+| Session inventory: GET `/api/sessions` | list/info | `session list/info` with short IDs |
 | Machine inventory, including zero-session hosts: same inventory | missing | `machine list` |
 | Project targets from session inventory | missing | `project list`; exact `--machine` and `--cwd` |
 | Project plan: GET/PUT `/api/project` | browser only | `project info/update/note/activity`, `milestone list/info/create/update/delete`, `issue list/info/create/update/comment/delete`; revision-checked writes |
@@ -54,7 +58,7 @@ submission. Send `Content-Type: application/json`:
   "targets": [
     {
       "commandId": "<fresh client-generated UUID>",
-      "sessionId": "<full session ID from inventory>",
+      "sessionId": "<internal session key from GET /api/sessions>",
       "generation": "<generation from the same inventory snapshot>"
     }
   ]
@@ -108,9 +112,9 @@ that bootstrap requirement.
 | Project documents, resource links, images and appearance | Edit in the browser. CLI plan edits preserve existing documents, resources and images on retained issues. |
 | Static UI/PWA/font/terminal-surface assets | Presentation resources, not operations |
 
-Receipts do not mean task completion. A background launch returns request UUID,
-machine ID, native UUID and full session ID before the extension necessarily
-registers. Attach shell strings are omitted from both output modes. Command
+Receipts do not mean task completion. A background launch returns the machine ID
+and short session ID before the extension necessarily registers. Native IDs and
+attach shell strings are omitted from both output modes. Command
 receipts omit pending prompts, images, interaction answers and private fingerprints.
 Network/5xx/invalid mutation responses report an unconfirmed outcome with no
 automatic retries; check inventory or a command receipt before further action.

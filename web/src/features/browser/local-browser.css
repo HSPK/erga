@@ -1,6 +1,6 @@
 .local-browser, .browser-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1; overflow: hidden; }
 .browser-tab-host { flex: 1; min-width: 0; }
-.browser-tabs { display: flex; align-items: center; gap: 2px; }
+.browser-tabs { display: flex; align-items: center; }
 .browser-tabs .session-file-tabs { flex: 0 1 auto; box-shadow: none; touch-action: pan-x; }
 .browser-tabs .session-file-tab[data-active="true"]::after { display: none; }
 .browser-tabs .session-file-tab-select, .browser-page .file-address {
@@ -19,8 +19,8 @@
   }
   .browser-tabs .session-file-tab-select { padding-inline: 6px; }
 }
-.browser-tabs > .icon-button { flex-shrink: 0; }
+.browser-page .file-navigation-actions:empty { display: none; }
 .browser-page > iframe { border: 0; min-height: 0; flex: 1; width: 100%; background: white; }
-.browser-page .session-tools-status { overflow-wrap: anywhere; }
+.browser-feedback { position: relative; display: grid; flex: 1; min-height: 0; }
 [data-single-panel="true"][data-browser] > .conversation-column { display: none; }
 [data-single-panel="true"] .local-browser { padding-bottom: env(safe-area-inset-bottom); }

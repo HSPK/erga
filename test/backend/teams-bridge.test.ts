@@ -1,5 +1,6 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { shortId } from "../../dist/shared/short-id.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -279,6 +280,7 @@ test("authenticated CLI can review and reject a private draft without Graph cred
   const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
     [fileURLToPath(new URL("../../dist/cli.js", import.meta.url)), "conn", "--server", base, "teams", "bridge", ...args, "--json"],
     { env: { ...process.env, ERGA_HOME: home, ERGA_SERVER_TOKEN: local.server.token }, timeout: 10000 })).stdout);
+  assert.equal((await cli("status")).routes[0].sessionId, shortId(owner.sessionId));
   const { draft } = await cli("draft", owner.id, "review me", "--revision", status.revision);
   assert.equal((await cli("drafts")).drafts[0].text, "review me");
   await assert.rejects(client.teamsBridge({ action: "approve", id: draft.id, revision: status.revision }), /disabled/);

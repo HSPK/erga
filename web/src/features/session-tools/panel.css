@@ -37,18 +37,6 @@
   .session-panel-choice:hover .ui-icon { color: var(--text); }
 }
 .session-tools-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 4px; }
-.session-tools-collapse:not(:last-child) {
-  margin-inline-end: 6px;
-  &::after {
-    content: "";
-    position: absolute;
-    inset-inline-end: -5px;
-    width: 1px;
-    height: var(--chrome-icon-size);
-    background: var(--line);
-    pointer-events: none;
-  }
-}
 #session-tools-searchbar .sidebar-toolbar { height: 40px; min-height: 40px; padding: 4px 8px; border-radius: 0; }
 #session-tools-searchbar .search-field input { min-height: 30px; height: 30px; }
 #session-tools-searchbar .sidebar-toolbar .search-field > svg { top: 50%; transform: translateY(-50%); }

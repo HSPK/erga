@@ -10,7 +10,7 @@ import { errorMessage } from "./protocol.js";
 import { installExtension, extensionStatus, removeExtension } from "./sessions/extension.js";
 import { registerServiceCommands } from "./cli/service-cli.js";
 import { description, version } from "./shared/version.js";
-import { registerSessionCommands } from "./cli/session-cli.js";
+import { registerSessionCommands, sessionArgv } from "./cli/session-cli.js";
 import { registerConnectionCommands } from "./cli/connection-cli.js";
 import { formatBytes, printFields, printJson } from "./cli/cli-output.js";
 import { plainTerminalText } from "./shared/terminal-text.js";
@@ -182,7 +182,7 @@ program.command("web").description("Show or open Web UI")
     }
   });
 
-program.parseAsync().catch((error: unknown) => {
+program.parseAsync(sessionArgv(program, process.argv.slice(2)), { from: "user" }).catch((error: unknown) => {
   console.error(`erga: ${plainTerminalText(errorMessage(error))}`);
   process.exitCode = 1;
 });

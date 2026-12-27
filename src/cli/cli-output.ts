@@ -1,5 +1,7 @@
 import { styleText } from "node:util";
 import type { CommandResult, Session } from "../protocol.js";
+import type { Favorites } from "../protocol/favorites.js";
+import { shortId } from "../shared/short-id.js";
 import { plainTerminalText } from "../shared/terminal-text.js";
 
 type Field = readonly [label: string, value: string | number | boolean | null | undefined];
@@ -17,18 +19,33 @@ export function printFields(title: string, fields: readonly Field[], note?: stri
 
 export function printJson(value: unknown) { console.log(JSON.stringify(value, null, 2)); }
 
+export function cliSession({ id, nativeSessionId, title, ...fields }: Session) {
+  const token = shortId(id);
+  return { ...fields, id: token, title: !title || title === nativeSessionId || title === id ? token : title };
+}
+
+export function cliSessionRef<T extends { sessionId?: string | undefined }>(value: T) {
+  return value.sessionId ? { ...value, sessionId: shortId(value.sessionId) } : value;
+}
+
+export function cliFavorites(favorites: Favorites) {
+  return { ...favorites, items: favorites.items.map(item => item.kind === "session" ? cliSessionRef(item) : item) };
+}
+
 export function printSessions(sessions: readonly Session[]) {
   const states = { idle: "idle", running: "working", waiting: "waiting", waiting_input: "input", waiting_permission: "approval", unknown: "idle" };
-  const lines = sessions.flatMap(session => {
+  const lines = sessions.flatMap(row => {
+    const session = cliSession(row);
     const state = !session.connected ? "offline" : session.pendingInteractions
       ? session.activity === "waiting_permission" ? "approval" : "input" : states[session.activity];
-    const title = clean(session.title || session.nativeSessionId).replace(/\s+/g, " ");
-    return [`  ${state.padEnd(9)}  ${title}`, `  ${" ".repeat(9)}  ${clean(session.id)}`];
+    const title = clean(session.title).replace(/\s+/g, " ");
+    return [`  ${state.padEnd(9)}  ${session.id}${title === session.id ? "" : `  ${title}`}`];
   });
   console.log([bold(`Sessions (${sessions.length})`), ...(lines.length ? lines : ["  No sessions."])].join("\n"));
 }
 
-export function printSessionInfo(session: Session) {
+export function printSessionInfo(row: Session) {
+  const session = cliSession(row);
   printFields("Session", [
     ["Name", session.title], ["Connection", session.connected ? "connected" : "offline"],
     ["Activity", session.connected && session.activity === "unknown" ? "idle" : session.activity], ["Mode", session.agentMode], ["Model", session.modelName ?? session.model],
@@ -36,12 +53,13 @@ export function printSessionInfo(session: Session) {
     ["Reasoning", session.reasoningEffort], ["Workspace", session.cwd],
     ["User", session.user?.login], ["Extension", session.extensionVersion],
     ["Access", Object.entries(session.capabilities).filter(([, value]) => value === true).map(([name]) => name).join(", ") || "none"],
-    ["ID", session.id], ["Native ID", session.nativeSessionId], ["Generation", session.generation],
+    ["ID", session.id], ["Generation", session.generation],
     ["Machine", session.machineId], ["PID", session.pid], ["Updated", session.updatedAt],
   ]);
 }
 
-export function printReceipt(result: CommandResult, json = false) {
+export function printReceipt(receipt: CommandResult, json = false) {
+  const result = cliSessionRef(receipt);
   if (json) printJson(result);
   else printFields("Delivery", [
     ["Status", result.status], ["Command", result.commandId], ["Session", result.sessionId],

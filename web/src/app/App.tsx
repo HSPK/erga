@@ -417,9 +417,9 @@ export function App() {
                   </div>
                 </form>
                 <Show keyed when={!issueAgentOpen() && !activeDraft()?.busy && activeDraft()}>{draft => <DraftOptions draft={draft} actions={actions} />}</Show>
-              </div><SessionToolsPanel actions={() => actions}>
-                <Show when={issueAgentOpen() && controlsOnTools()}><WindowControls /></Show>
-              </SessionToolsPanel></div>
+              </div><SessionToolsPanel actions={() => actions} window={issueAgentOpen() && controlsOnTools() ? {
+                maximized: maximized(), toggle: () => setMaximized(!maximized()), close: closeWindow,
+              } : undefined} /></div>
             </div>
           </section>
           <Show when={issueAgentOpen() && !maximized()}><SessionWindowResize /></Show>

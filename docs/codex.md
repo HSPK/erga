@@ -61,8 +61,8 @@ that socket without starting a server. For a dedicated server:
    users. Connected erga clients can read the shared threads on this App
    Server and send input to those which permit it, including eligible children.
 
-4. Check `erga session list --json` and `erga session info <full-id> --json`.
-   The ID is `<machine-id>:codex:<thread-id>`. Verify the thread, directory and
+4. Check `erga session list --json` for the `codex` adapter and use its
+   eight-character `id` with `erga session info <id> --json`. Verify the thread, directory and
    generation before sending. Discovery follows `thread/loaded/list` to the
    end, checks `thread/read` metadata and joins by ID with `thread/resume`.
    Four concurrent lookups share the connection with interactive requests.

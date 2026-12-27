@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { initialize } from "../../dist/shared/config.js";
+import { shortId } from "../../dist/shared/short-id.js";
 import { commandSchema, type Command, type CommandResult, type Session } from "../../dist/protocol.js";
 import { selectSession } from "../../dist/cli/session-cli.js";
 import { validateTarget } from "../../dist/sessions/commands.js";
@@ -27,14 +28,14 @@ function session(nativeSessionId: string): Session {
 
 test("session selection rejects empty, missing and ambiguous targets without guessing", () => {
   const first = session("first"), second = session("second");
-  assert.equal(selectSession([first, second], first.id), first);
   assert.equal(selectSession([first, second], "x7nFwC-l"), first);
-  assert.throws(() => selectSession([first, session("x7nFwC-l")], "x7nFwC-l"), /Ambiguous/);
-  assert.equal(selectSession([first, second], "first"), first);
-  assert.throws(() => selectSession([first, second], "extension"), /Ambiguous/);
+  assert.equal(selectSession([first, session("x7nFwC-l")], "x7nFwC-l"), first);
+  assert.throws(() => selectSession([first, { ...first }], "x7nFwC-l"), /Ambiguous/);
+  for (const input of [first.id, first.nativeSessionId, "x7nFwC-", "extension"]) {
+    assert.throws(() => selectSession([first, second], input), /8-character/);
+  }
   assert.throws(() => selectSession([first], " "), /must not be empty/);
-  assert.throws(() => selectSession([first], "absent"), /not found/);
-  assert.throws(() => selectSession([first, { ...first, id: "another:extension:first", machineId: "another" }], "first"), /Ambiguous/);
+  assert.throws(() => selectSession([first], "x7nfwc-l"), /not found/);
 });
 
 test("native prompts preserve literal input without turning slash commands into prompts", () => {
@@ -59,7 +60,8 @@ test("native prompts preserve literal input without turning slash commands into 
 test("session subcommands read metadata and issue exact one-shot commands through authenticated HTTP", async context => {
   const home = await mkdtemp(join(process.cwd(), ".erga-session-cli-"));
   const config = await initialize(home);
-  const sessions = [session("first"), session("second")];
+  const sessions = [{ ...session("first"), title: "Fixture" }, session("11")];
+  const token = shortId(sessions[0]!.id);
   const commands: Command[] = [];
   const notifications: unknown[] = [];
   const credentials: string[] = [];
@@ -126,22 +128,24 @@ test("session subcommands read metadata and issue exact one-shot commands throug
     env: { ...process.env, ABR_HOME: home, ABR_SERVER_TOKEN: config.server.token, ABR_DAEMON_TOKEN: config.daemon.token },
     timeout: 5000,
   })).stdout;
-  assert.equal(JSON.parse(await cli("session", "list", "--json")).sessions.length, 2);
+  const list = JSON.parse(await cli("session", "list", "--json")).sessions;
+  assert.deepEqual(list.map((row: Session) => row.id), [token, "-AvFzsny"]);
+  assert.doesNotMatch(JSON.stringify(list), /nativeSessionId|:extension:|first/);
   assert.equal(credentials.at(-1), `Bearer ${config.server.token}`);
-  assert.match(await cli("session", "list"), /Sessions \(2\)\n\s+idle\s+first/);
-  assert.equal(JSON.parse(await cli("session", "--local", "info", "first", "--json")).id, sessions[0]!.id);
+  assert.match(await cli("session", "list"), /Sessions \(2\)\n\s+idle\s+x7nFwC-l\s+Fixture/);
+  assert.deepEqual(JSON.parse(await cli("session", "--local", "info", list[1].id, "--json")), list[1]);
   assert.equal(credentials.at(-1), `Bearer ${config.daemon.token}`);
-  assert.equal(JSON.parse(await cli("session", "info", "first", "--token-file", tokenFile, "--json")).extensionVersion, "0.1.0");
+  assert.equal(JSON.parse(await cli("session", "info", token, "--token-file", tokenFile, "--json")).extensionVersion, "0.1.0");
   assert.equal(credentials.at(-1), `Bearer ${fileToken}`);
   await cli("session", "list", "--server", `http://127.0.0.1:${address.port}`);
-  const readableInfo = await cli("session", "info", "first");
-  assert.match(readableInfo, /Session\n\s+Name\s+first/);
+  const readableInfo = await cli("session", "info", token);
+  assert.match(readableInfo, /Session\n\s+Name\s+Fixture/);
   assert.match(readableInfo, /Activity\s+idle/);
-  assert.doesNotMatch(readableInfo, /"capabilities"/);
-  assert.match(await cli("session", "send", "first", "One explicit prompt"), /Delivery\n\s+Status\s+accepted/);
-  await cli("session", "send", "x7nFwC-l", "One queued prompt", "--mode", "enqueue");
-  await cli("session", "send", "first", "/model fixture");
-  await cli("session", "interrupt", "first");
+  assert.doesNotMatch(readableInfo, /"capabilities"|Native ID|:extension:|first/);
+  assert.match(await cli("session", "send", token, "One explicit prompt"), /Delivery\n\s+Status\s+accepted[\s\S]*Session\s+x7nFwC-l/);
+  assert.equal(JSON.parse(await cli("session", "send", token, "One queued prompt", "--mode", "enqueue", "--json")).sessionId, token);
+  await cli("session", "send", token, "/model fixture");
+  await cli("session", "interrupt", token);
   assert.deepEqual(commands.map(command => ({
     kind: command.kind, generation: command.generation,
     mode: command.kind === "prompt" ? command.mode : undefined,
@@ -153,24 +157,24 @@ test("session subcommands read metadata and issue exact one-shot commands throug
   ]);
   assert.ok(commands.every(command => command.sessionId === sessions[0]!.id));
   assert.equal(new Set(commands.map(command => command.id)).size, 4);
-  await assert.rejects(cli("session", "send", "first", "hello", "--mode", "auto"), /invalid/);
-  await assert.rejects(cli("session", "send", "first", "/model fixture", "--mode", "enqueue"), /Queue mode applies only to prompts/);
-  await assert.rejects(cli("session", "send", "extension", "hello"), /Ambiguous/);
-  await assert.rejects(cli("session", "send", "first", "  "), /instruction/);
+  await assert.rejects(cli("session", "send", token, "hello", "--mode", "auto"), /invalid/);
+  await assert.rejects(cli("session", "send", token, "/model fixture", "--mode", "enqueue"), /Queue mode applies only to prompts/);
+  await assert.rejects(cli("session", "send", sessions[0]!.id, "hello"), /8-character/);
+  await assert.rejects(cli("session", "send", token, "  "), /instruction/);
   sessions[0]!.connected = false;
-  await assert.rejects(cli("session", "send", "first", "hello"), /offline/);
+  await assert.rejects(cli("session", "send", token, "hello"), /offline/);
   sessions[0]!.connected = true;
   sessions[0]!.capabilities.interrupt = false;
-  await assert.rejects(cli("session", "interrupt", "first"), /does not support interrupt/);
+  await assert.rejects(cli("session", "interrupt", token), /does not support interrupt/);
   sessions[0]!.capabilities.interrupt = true;
   assert.equal(commands.length, 4);
   changeBinding = true;
-  await assert.rejects(cli("session", "send", "first", "Stale binding"), /Stale generation/);
+  await assert.rejects(cli("session", "send", token, "Stale binding"), /Stale generation/);
   assert.equal(commands.length, 5);
   assert.equal(commands.at(-1)?.generation, "generation-1");
   for (const outcome of ["rejected", "delivery_unknown"] as const) {
     status = outcome;
-    await assert.rejects(cli("session", "send", "first", "Do not retry", "--json"), error => {
+    await assert.rejects(cli("session", "send", token, "Do not retry", "--json"), error => {
       assert.ok(error && typeof error === "object" && "code" in error && "stdout" in error);
       assert.equal(error.code, 1);
       assert.equal(JSON.parse(String(error.stdout)).status, outcome);
@@ -184,21 +188,29 @@ test("session subcommands read metadata and issue exact one-shot commands throug
     env: { ...process.env, ERGA_HOME: home, ERGA_SERVER_TOKEN: config.server.token, COPILOT_AGENT_SESSION_ID: current.nativeSessionId },
   });
   assert.equal(JSON.parse((await notify("--title", "Build")).stdout).queued, 1);
-  await assert.rejects(notify("--session", sessions[0]!.id), /Only the current session/);
-  assert.deepEqual(notifications, [{ sessionId: current.id, generation: current.generation, title: "Build", body: "Failed" }]);
+  await assert.rejects(notify("--session", token), /Only the current session/);
+  await notify("--session", shortId(current.id));
+  await execute(process.execPath, [cliPath, "session", "notify", "Outside", "--session", token], {
+    env: { ...process.env, ERGA_HOME: home, ERGA_SERVER_TOKEN: config.server.token, COPILOT_AGENT_SESSION_ID: "" },
+  });
+  assert.deepEqual(notifications, [
+    { sessionId: current.id, generation: current.generation, title: "Build", body: "Failed" },
+    { sessionId: current.id, generation: current.generation, body: "Failed" },
+    { sessionId: sessions[0]!.id, generation: sessions[0]!.generation, body: "Outside" },
+  ]);
   assert.equal(commands.length, 7);
   status = "accepted";
   const text = "/tmp/example compare with @src/app.ts";
   for (const adapter of ["claude", "codex"] as const) {
     const target = { ...session("path"), adapter, id: `machine:${adapter}:path` };
     sessions.push(target);
-    await cli("session", "send", target.id, text, "--mode", "enqueue");
+    await cli("session", "send", shortId(target.id), text, "--mode", "enqueue");
     const command = commands.at(-1);
     assert.ok(command?.kind === "prompt");
     assert.equal(command.sessionId, target.id);
     assert.equal(command.mode, "enqueue");
     assert.equal(command.text, text);
-    await cli("session", "send", target.id, "  \\/my folder/file\nnext");
+    await cli("session", "send", shortId(target.id), "  \\/my folder/file\nnext");
     const literal = commands.at(-1);
     assert.ok(literal?.kind === "prompt" && literal.literal);
     assert.equal(literal.text, "  /my folder/file\nnext");

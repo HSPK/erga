@@ -48,8 +48,8 @@ To manage the Mod yourself instead of using automatic mode:
    For a single new terminal instead, use `claude --plugin-dir "$PWD/extensions/claude"`.
 3. Start `claude` normally, or use `/reload-plugins` in an existing terminal.
    Accept only the plugin permissions you intend to grant. Check
-   `erga session list --json` for `machine:claude:<native-id>` and confirm
-   the exact ID, generation, directory and capabilities with `erga session info`.
+   `erga session list --json` for the `claude` adapter and confirm the generation,
+   directory and capabilities with `erga session info <eight-character-id>`.
    A second Mod instance cannot take over a live binding. After unload or loss
    of heartbeat allow about six seconds for the old binding to expire.
 4. To remove it, move the installed `erga` directory out of `skills`, then

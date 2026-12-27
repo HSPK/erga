@@ -10,8 +10,8 @@ import { inspectionKindSchema } from "../protocol/session-inspection-protocol.js
 import { interactionResponseSchema } from "../protocol/interaction-protocol.js";
 import { inputSyntax, promptInput } from "../shared/session-input.js";
 import { imageCountLimit, imageInfo, MAX_COMMAND_BYTES, MAX_IMAGE_BYTES } from "../../extensions/copilot/image-input.mjs";
-import { selectSession } from "./session-cli.js";
-import { printReceipt } from "./cli-output.js";
+import { selectSession, sessionArgument } from "./session-cli.js";
+import { cliFavorites, cliSessionRef, printReceipt } from "./cli-output.js";
 import { display, integer, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 
 interface Options extends ClientOptions {
@@ -30,23 +30,24 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
   group.command("notify").description("Save an Inbox message and push it to devices set to Agent notifications only")
     .argument("<message>", "Notification body (up to 1024 characters)")
     .option("--title <text>", "Override the issue or session title (up to 160 characters)")
-    .option("--session <id>", "Exact session ID when outside Copilot")
+    .option("--session <id>", "8-character session ID when outside Copilot")
     .option("--json", "Output JSON")
     .action(async (body: string, _options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions & { session?: string; title?: string }>();
       if (options.local) throw new Error("Notifications require the erga server.");
       const native = process.env.COPILOT_AGENT_SESSION_ID;
-      const id = native ? sessionKey((await loadConfig()).machineId, "extension", native) : options.session;
-      if (!id) throw new Error("Use --session with the full session ID outside Copilot.");
-      if (options.session && options.session !== id) throw new Error("Only the current session can send a notification.");
+      const current = native ? sessionKey((await loadConfig()).machineId, "extension", native) : undefined;
+      if (!current && !options.session) throw new Error("Use --session with the 8-character session ID outside Copilot.");
       const client = await clientFor(options);
-      const session = (await client.sessions()).find(row => row.id === id);
+      const sessions = await client.sessions();
+      const session = options.session === undefined ? sessions.find(row => row.id === current) : selectSession(sessions, options.session);
+      if (current && session && session.id !== current) throw new Error("Only the current session can send a notification.");
       if (!session?.connected) throw new Error("Exact session not found or offline.");
       display("Notification", await client.notify(session, body, options.title), options.json);
     });
   for (const kind of ["history", "messages", "search"] as const) {
     const command = group.command(kind).description(kind === "search" ? "Search native history (one page)" : `Read native ${kind} (one page)`)
-      .argument("<session>", "Session ID or unique match").option("--json", "Output JSON");
+      .argument("<session>", sessionArgument).option("--json", "Output JSON");
     if (kind === "search") command.argument("<query>", "Search text");
     if (kind === "history") command.addOption(new Option("--view <view>", "History event filter").choices(["all", "conversation", "activity", "user"]));
     pagination(command, kind === "messages" ? 1000 : kind === "search" ? 100 : 500);
@@ -62,12 +63,17 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
           ...(options.view === undefined ? {} : { view: options.view }) },
       });
       const client = await clientFor(options);
-      display("Native history", await client.readHistory(selectSession(await client.sessions(), String(args[0])), query), options.json);
+      const page = await client.readHistory(selectSession(await client.sessions(), String(args[0])), query);
+      if ("messages" in page) display("Native history", { ...page, messages: page.messages.map(cliSessionRef) }, options.json);
+      else if ("events" in page && Array.isArray(page.events)) display("Native history", {
+        ...page, events: page.events.map(row => ({ ...row, event: cliSessionRef(row.event) })),
+      }, options.json);
+      else throw new Error("Unexpected history response");
     });
   }
   for (const kind of ["event", "tool"] as const) {
     const detail = group.command(kind).description(kind === "event" ? "Read a native event or message segment" : "Read explicit tool-call details")
-      .argument("<session>", "Session ID or unique match").argument("<id>", kind === "event" ? "Event ID" : "Tool call ID")
+      .argument("<session>", sessionArgument).argument("<id>", kind === "event" ? "Event ID" : "Tool call ID")
       .option("--history-epoch <epoch>", "Expected native history epoch").option("--sequence <number>", "Exact event sequence", integer);
     if (kind === "event") detail.option("--offset <number>", "Message offset from the previous segment (requires sequence and history epoch)", integer);
     detail
@@ -82,26 +88,27 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
           ...(options.offset !== undefined ? { offset: options.offset } : {}), historyEpoch: options.historyEpoch } :
           { operation: "tool-details", toolCallId: id, agentId: options.agentId, eventId: options.eventId, historyEpoch: options.historyEpoch });
         const client = await clientFor(options);
-        display("Native detail", await client.readHistory(selectSession(await client.sessions(), target), query), options.json);
+        const detail = await client.readHistory(selectSession(await client.sessions(), target), query);
+        display("Native detail", "event" in detail ? { ...detail, event: cliSessionRef(detail.event) } : detail, options.json);
       });
   }
   group.command("inspect").description("Inspect advertised native session data")
-    .argument("<session>", "Session ID or unique match")
+    .argument("<session>", sessionArgument)
     .argument("<kind>", inspectionKindSchema.options.join(", ")).option("--json", "Output JSON")
     .action(async (target: string, input: string, _options, command: Command) => {
       const kind = inspectionKindSchema.parse(input), options = command.optsWithGlobals<ClientOptions>(), client = await clientFor(options);
       const session = selectSession(await client.sessions(), target);
       if (!session.connected || !session.capabilities.inspection?.includes(kind)) throw new Error("Session does not advertise this inspection capability");
-      display("Session data", await client.inspect(session, kind), options.json);
+      display("Session data", cliSessionRef(await client.inspect(session, kind)), options.json);
     });
   group.command("requests").description("List pending questions, permissions and forms")
-    .argument("<session>", "Session ID or unique match").option("--json", "Output JSON")
+    .argument("<session>", sessionArgument).option("--json", "Output JSON")
     .action(async (target: string, _options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions>(), client = await clientFor(options);
-      display("Pending requests", await client.interactions(selectSession(await client.sessions(), target)), options.json);
+      display("Pending requests", cliSessionRef(await client.interactions(selectSession(await client.sessions(), target))), options.json);
     });
   group.command("respond").description("Answer an exact pending request once")
-    .argument("<session>", "Session ID or unique match").argument("<request-id>", "Pending request ID")
+    .argument("<session>", sessionArgument).argument("<request-id>", "Pending request ID")
     .requiredOption("--fingerprint <hash>", "Exact fingerprint from requests")
     .requiredOption("--response <json>", 'Response object, e.g. \'{"action":"allow_once"}\'').option("--json", "Output JSON")
     .action(async (target: string, requestId: string, _options, command: Command) => {
@@ -112,7 +119,7 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
       printReceipt(await client.respond(selectSession(await client.sessions(), target), requestId, options.fingerprint, response), options.json);
     });
   group.command("annotations").description("Read or update session name and tags")
-    .argument("<session>", "Session ID or unique match").option("--json", "Output JSON")
+    .argument("<session>", sessionArgument).option("--json", "Output JSON")
     .option("--name <name>", "Display name (empty clears it)").option("--tags <csv>", "Comma-separated tags (empty clears them)")
     .option("--revision <number>", "Expected revision (required when updating)", integer)
     .action(async (target: string, _options, command: Command) => {
@@ -127,28 +134,30 @@ export function registerSessionToolsCommands(group: Command, clientFor: ClientFa
       })) : current;
       display("Session annotations", result, options.json);
     });
-  group.command("star").description("Star a session").argument("<session>", "Session ID or unique match")
+  group.command("star").description("Star a session").argument("<session>", sessionArgument)
     .option("--off", "Remove star").option("--json", "Output JSON")
     .action(async (target: string, _options, command: Command) => {
       const options = command.optsWithGlobals<Options>(), client = await clientFor(options);
-      display("Session favorite", await client.favorite({ kind: "session", sessionId: selectSession(await client.sessions(), target).id }, !options.off), options.json);
+      const { favorites } = await client.favorite({ kind: "session", sessionId: selectSession(await client.sessions(), target).id }, !options.off);
+      display("Session favorite", { favorites: cliFavorites(favorites) }, options.json);
     });
   group.command("stars").description("List starred sessions").option("--json", "Output JSON")
     .action(async (_options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions>(), inventory = await (await clientFor(options)).inventory();
       display("Session favorites", { revision: inventory.favorites.revision,
-        items: inventory.favorites.items.filter(target => target.kind === "session") }, options.json);
+        items: inventory.favorites.items.filter(target => target.kind === "session").map(cliSessionRef) }, options.json);
     });
   group.command("receipt").description("Query a command receipt without replaying its payload")
     .argument("<id>", "Command UUID").option("--json", "Output JSON")
     .action(async (id: string, _options, command: Command) => {
       z.string().uuid().parse(id);
       const options = command.optsWithGlobals<ClientOptions>(), value = await (await clientFor(options)).command(id);
-      display("Command receipt", { command: commandMetadataSchema.parse(value.command), result: resultSchema.parse(value.result) }, options.json);
+      display("Command receipt", { command: cliSessionRef(commandMetadataSchema.parse(value.command)),
+        result: cliSessionRef(resultSchema.parse(value.result)) }, options.json);
       if (value.result.status === "rejected" || value.result.status === "delivery_unknown") process.exitCode = 1;
     });
   group.command("send-images").description("Send a prompt with local PNG/JPEG attachments")
-    .argument("<session>", "Session ID or unique match").argument("<message>", "Prompt text (empty allowed with images)")
+    .argument("<session>", sessionArgument).argument("<message>", "Prompt text (empty allowed with images)")
     .requiredOption("--image <path...>", `Local PNG/JPEG files (up to ${MAX_IMAGE_BYTES / 1024} KiB each)`)
     .addOption(new Option("--mode <mode>", "Delivery mode").choices(["immediate", "enqueue"]).default("immediate"))
     .option("--json", "Output JSON")

@@ -5,6 +5,7 @@ import { connectionOptions, display, integer, selectMachine, type ClientFactory,
 import { workspaceQuerySchema, type WorkspaceQuery } from "../protocol/machine-workspace-protocol.js";
 import { FILE_SERVE_CHUNK_BYTES } from "../protocol/local-report-protocol.js";
 import { openFileDownload } from "../workspace/file-download.js";
+import { cliFavorites } from "./cli-output.js";
 
 interface Options extends ClientOptions {
   path?: string; cwd?: string; offset?: number; revision?: string; query?: string; hidden?: boolean;
@@ -95,7 +96,8 @@ export function registerMachineCommands(program: Command, clientFor: ClientFacto
     .argument("<cwd>", "Exact project directory").option("--off", "Remove star").option("--json", "Output JSON")
     .action(async (target: string, cwd: string, _options, command: Command) => {
       const options = command.optsWithGlobals<ClientOptions & { off?: boolean }>(), client = await clientFor(options);
-      display("Project favorite", await client.favorite({ kind: "project", machineId: (await selectMachine(client, target)).id, cwd }, !options.off), options.json);
+      const { favorites } = await client.favorite({ kind: "project", machineId: (await selectMachine(client, target)).id, cwd }, !options.off);
+      display("Project favorite", { favorites: cliFavorites(favorites) }, options.json);
     });
   group.command("stars").description("List starred machine projects").option("--json", "Output JSON")
     .action(async (_options, command: Command) => {

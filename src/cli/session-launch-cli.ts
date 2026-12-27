@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { Option, type Command } from "commander";
 import { sessionKey } from "../protocol.js";
-import { selectSession } from "./session-cli.js";
+import { selectSession, sessionArgument } from "./session-cli.js";
+import { shortId } from "../shared/short-id.js";
 import { display, integer, selectMachine, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 import { workspaceQuerySchema, tmuxTargetSchema, herdrTargetSchema } from "../protocol/machine-workspace-protocol.js";
 import { forkSessionTitle, launchProject, pendingSessionTitle } from "../protocol/session-names.js";
@@ -36,7 +37,7 @@ function launchOptions(command: Command) {
 export function registerSessionLaunchCommands(group: Command, clientFor: ClientFactory) {
   for (const operation of ["create", "fork"] as const) {
     const command = group.command(operation).description(operation === "create" ? "Create a background Copilot session" : "Fork a native session into a new background session")
-      .argument(operation === "create" ? "<machine>" : "<session>", operation === "create" ? "Machine ID, hostname or unique match" : "Session ID or unique match")
+      .argument(operation === "create" ? "<machine>" : "<session>", operation === "create" ? "Machine ID, hostname or unique match" : sessionArgument)
       .option("--json", "Output JSON");
     if (operation === "create") command.option("--cwd <directory>", "Session start directory (defaults to workspace root)");
     launchOptions(command).action(async (target: string, _options, cmd: Command) => {
@@ -75,11 +76,19 @@ export function registerSessionLaunchCommands(group: Command, clientFor: ClientF
         ...(source ? { source: { sessionId: source.id, generation: source.generation } } : options.cwd === undefined ? {} : { cwd: options.cwd }),
         ...(tmuxTarget ? { tmux: tmuxTarget } : {}), ...(herdr ? { herdr } : {}),
       });
-      const result = await client.workspace(machineId, query);
+      const sessionId = (nativeId: string) => shortId(sessionKey(machineId, "extension", nativeId));
+      const result = await client.workspace(machineId, query).catch(error => {
+        if (!(error instanceof Error)) throw error;
+        const message = source
+          ? error.message.replace(/Fork saved as ([a-f0-9-]{36}),/i, (_, uuid) => `Fork saved as ${sessionId(uuid)},`)
+          : error.message.replace(`Request ID: ${id}.`, `Session ID: ${sessionId(id)}.`);
+        throw new Error(message, { cause: error });
+      });
       if (result.operation !== "session-open" && result.operation !== "session-fork") throw new Error("Unexpected launch response");
-      // Attach strings are shell commands and can embed private host configuration.
-      const { attach: _attach, ...receipt } = result;
-      display("Session launch", { ...receipt, machineId, sessionId: sessionKey(machineId, "extension", result.nativeSessionId),
+      // New sessions reuse the request UUID as their native ID. Fork requests have their own UUID.
+      const { attach: _attach, nativeSessionId, id: requestId, ...receipt } = result;
+      display("Session launch", { ...receipt, ...(requestId === nativeSessionId ? {} : { id: requestId }),
+        machineId, sessionId: sessionId(nativeSessionId),
         status: "launched", note: "Launch receipt, not extension registration or task completion. No automatic retries." }, options.json);
     });
   }

@@ -1,7 +1,7 @@
 import { Option, type Command as CliCommand } from "commander";
 import type { ErgaClient } from "../client.js";
 import type { Session } from "../protocol.js";
-import { printJson, printReceipt, printSessionInfo, printSessions } from "./cli-output.js";
+import { cliSession, printJson, printReceipt, printSessionInfo, printSessions } from "./cli-output.js";
 import { isNativeAdapter, listedSessions } from "../sessions/session-visibility.js";
 import { shortId } from "../shared/short-id.js";
 import { inputSyntax } from "../shared/session-input.js";
@@ -10,13 +10,50 @@ export interface SessionClientOptions { server?: string; local?: boolean; tokenF
 type SessionClient = Pick<ErgaClient, "sessions" | "send" | "interrupt">;
 type ClientFactory = (options: SessionClientOptions) => Promise<SessionClient>;
 
-export function selectSession(sessions: Session[], target: string): Session {
+export const sessionArgument = "Case-sensitive 8-character session ID from `erga session list`";
+
+// A URL-safe session ID can start with "-" (even "-V", the global version flag).
+export function sessionArgv(program: CliCommand, args: string[]) {
+  const argv = args.slice();
+  let command = program;
+  let position = 0;
+  const escapeId = (index: number) => {
+    const value = argv[index];
+    if (value && /^-[A-Za-z0-9_-]{7}$/.test(value)) argv[index] = `\0${value}`;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--") break;
+    if (arg.startsWith("-")) {
+      const flag = arg.split("=", 1)[0];
+      let option;
+      for (let owner: CliCommand | null = command; owner && !option; owner = owner.parent) {
+        option = owner.options.find(o => o.long === flag || o.short === flag);
+      }
+      if (option) {
+        if (flag === arg && option.required) {
+          i++;
+          if (["--session", "--lead-session", "--unlink-session"].includes(arg)) escapeId(i);
+        }
+        continue;
+      }
+    }
+    const child = command.commands.find(c => c.name() === arg);
+    if (child) { command = child; position = 0; continue; }
+    const operand = command.registeredArguments[position];
+    if (!operand) break;
+    if (["session", "sessions"].includes(operand.name())) escapeId(i);
+    if (!operand.variadic) position++;
+  }
+  return argv;
+}
+
+export function selectSession<T extends Pick<Session, "id">>(sessions: T[], target: string): T {
+  target = target.replace(/^\0-/, "-");
   if (!target.trim()) throw new Error("Session ID must not be empty");
-  const exact = sessions.find(session => session.id === target);
-  if (exact) return exact;
-  const matches = sessions.filter(session => session.id.includes(target) || session.nativeSessionId === target ||
-    target.length === 8 && shortId(session.id) === target);
-  if (matches.length !== 1) throw new Error(matches.length ? "Ambiguous session; use the full ID" : "Session not found");
+  if (!/^[A-Za-z0-9_-]{8}$/.test(target)) throw new Error("Expected an 8-character session ID from `erga session list`");
+  const matches = sessions.filter(session => shortId(session.id) === target);
+  if (matches.length !== 1) throw new Error(matches.length ? "Ambiguous session ID" : "Session not found");
   return matches[0]!;
 }
 
@@ -35,19 +72,19 @@ export function registerSessionCommands(program: CliCommand, clientFor: ClientFa
     .action(async (_options, command: CliCommand) => {
       const options = command.optsWithGlobals<SessionClientOptions & { json?: boolean }>();
       const sessions = listedSessions(await (await clientFor(options)).sessions());
-      if (options.json) printJson({ sessions });
+      if (options.json) printJson({ sessions: sessions.map(cliSession) });
       else printSessions(sessions);
     });
   group.command("info").description("Show session info").option("--json", "Output JSON")
-    .argument("<session>", "Session ID or unique match")
+    .argument("<session>", sessionArgument)
     .action(async (target: string, _options, command: CliCommand) => {
       const options = command.optsWithGlobals<SessionClientOptions & { json?: boolean }>();
       const client = await clientFor(options);
       const session = selectSession(await client.sessions(), target);
-      if (options.json) printJson(session); else printSessionInfo(session);
+      if (options.json) printJson(cliSession(session)); else printSessionInfo(session);
     });
   group.command("send").description("Send a message").option("--json", "Output JSON")
-    .argument("<session>", "Session ID or unique match")
+    .argument("<session>", sessionArgument)
     .argument("<message>", "Prompt or slash command")
     .addOption(new Option("--mode <mode>", "Delivery mode").choices(["immediate", "enqueue"]).default("immediate"))
     .action(async (target: string, text: string, _options, command: CliCommand) => {
@@ -64,7 +101,7 @@ export function registerSessionCommands(program: CliCommand, clientFor: ClientFa
       printReceipt(await client.send(session, text, options.mode), options.json);
     });
   group.command("interrupt").description("Stop current work").option("--json", "Output JSON")
-    .argument("<session>", "Session ID or unique match")
+    .argument("<session>", sessionArgument)
     .action(async (target: string, _options, command: CliCommand) => {
       const options = command.optsWithGlobals<SessionClientOptions & { json?: boolean }>();
       const client = await clientFor(options);

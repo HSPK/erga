@@ -6,12 +6,23 @@ import { createServer as createTLS } from "node:tls";
 import { connect } from "node:net";
 import { once } from "node:events";
 import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
-import { openMachine, newMachineTab, openSidebar } from "./panels.mjs";
+import { openMachine, newMachineTab, openSidebar, panelAction } from "./panels.mjs";
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   return server.address().port;
+}
+
+async function expectBrowserCentered(locator) {
+  const offset = await locator.evaluate(element => {
+    const panel = element.closest(".browser-page");
+    const { left, right, bottom } = panel.getBoundingClientRect();
+    const top = panel.querySelector("form").getBoundingClientRect().bottom;
+    const rect = element.getBoundingClientRect();
+    return Math.max(Math.abs(rect.left + rect.right - left - right), Math.abs(rect.top + rect.bottom - top - bottom)) / 2;
+  });
+  expect(offset).toBeLessThan(2);
 }
 
 async function withPreview(width, request, baseURL, info, run) {
@@ -79,34 +90,56 @@ for (const width of [1440, 390]) test(`machine browser loads local services thro
     await hit(page.locator(".settings-back"));
     if (mobile && await page.locator("#session-list").isVisible()) await hit(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`));
     await page.locator("#message").fill("Keep draft");
-    await hit(page.getByRole("link", { name: "App", exact: true }));
+    const opening = Promise.withResolvers();
+    await page.route("**/api/browser", async route => {
+      await opening.promise;
+      await route.continue();
+    }, { times: 1 });
+    const loader = page.locator(".browser-page:visible .list-loading");
+    try {
+      await hit(page.getByRole("link", { name: "App", exact: true }));
+      await expect(loader).toBeVisible();
+      await expect(loader).toHaveAccessibleName("Opening…");
+      await expect(loader).toHaveText("");
+      await expect.poll(() => loader.evaluate(element => getComputedStyle(element, "::before").animationName)).toContain("loading-turn");
+      await expectBrowserCentered(loader);
+      await expect.poll(() => loader.evaluate(element => getComputedStyle(element, "::before").opacity)).toBe("1");
+      await page.screenshot({ path: info.outputPath("browser-loading.png"), fullPage: true });
+    } finally { opening.resolve(); }
     const address = page.getByRole("textbox", { name: "Local address" });
     const site = page.frameLocator(".browser-page:visible iframe").frameLocator("iframe");
     await expect(address).toHaveValue(href);
-    await expect(page.locator(".session-tools-heading").getByRole("tablist", { name: "Browser tabs" })).toBeVisible();
+    await expect(page.getByRole("tablist", { name: "Browser tabs" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Open in new tab" }).locator(".icon-external-link")).toBeVisible();
     await expect(page.locator(".local-browser .browser-tabs")).toHaveCount(0);
     const strip = page.getByRole("tablist", { name: "Browser tabs" });
     const selected = strip.locator('[aria-selected="true"]');
-    await expect(selected).toHaveText(`${port}/app?q=1#top`);
     const type = await page.locator(".session-tools-heading .session-panel-title").evaluate(element => {
       const style = getComputedStyle(element);
       return { fontFamily: style.fontFamily, fontSize: style.fontSize, fontWeight: style.fontWeight };
     });
-    for (const field of [selected, page.locator(".browser-page:visible .file-address-display")]) {
+    async function expectTitleType(field) {
       for (const [key, value] of Object.entries(type)) {
         await expect(field).toHaveCSS(key.replace(/[A-Z]/g, part => `-${part.toLowerCase()}`), value);
       }
     }
+    await expectTitleType(page.locator(".browser-page:visible .file-address-display"));
     await expect(site.locator("h1")).toHaveText("/app?q=1");
+    await expect(loader).toHaveCount(0);
     await expect.poll(() => site.locator("title").textContent()).toBe("Loaded");
     await new Promise(resolve => website.close(resolve));
     const reload = page.getByRole("button", { name: "Reload page", exact: true });
     await hit(reload);
-    await expect(page.locator(".local-browser [role=alert]")).toContainText(`Cannot reach localhost:${port}`);
+    const alert = page.locator(".browser-page:visible [role=alert] .empty-state-message");
+    await expect(alert).toContainText(`Cannot reach localhost:${port}`);
+    await expectBrowserCentered(alert);
+    await expect(loader).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("browser-error.png"), fullPage: true });
     website.listen(port, "127.0.0.1");
     await once(website, "listening");
     await hit(reload);
     await expect(site.locator("h1")).toHaveText("/app?q=1");
+    await expect(alert).toHaveCount(0);
     await hit(site.getByText("Next"));
     await expect(address).toHaveValue(`http://localhost:${port}/next`);
     await hit(page.getByRole("button", { name: "Back", exact: true }));
@@ -114,7 +147,15 @@ for (const width of [1440, 390]) test(`machine browser loads local services thro
     await hit(page.getByRole("button", { name: "Forward", exact: true }));
     await expect(site.locator("h1")).toHaveText("/next");
     await site.getByLabel("Page input").fill("Keep page");
-    await hit(page.getByLabel("New browser tab"));
+    await panelAction(page, "New browser tab", hit);
+    await expect(strip).toBeVisible();
+    await expect(selected).toHaveText("New tab");
+    await expectTitleType(selected);
+    await expect(page.locator(".browser-page:visible form button:visible")).toHaveCount(0);
+    await panelAction(page, "Close tab", hit);
+    await expect(strip).toHaveCount(0);
+    await expect(site.getByLabel("Page input")).toHaveValue("Keep page");
+    await panelAction(page, "New browser tab", hit);
     await address.fill("http://outside.test");
     await address.press("Enter");
     await expect(page.getByText("Enter a local HTTP address", { exact: false })).toBeVisible();
@@ -152,7 +193,7 @@ for (const width of [1440, 390]) test(`machine browser loads local services thro
     if (mobile) {
       await expect(page.locator("#message-form")).toBeInViewport();
       await expect(page.locator("#events")).toBeInViewport();
-      await hit(page.getByRole("button", { name: "Expand browser" }));
+      await panelAction(page, "Expand browser", hit);
       await expect(page.locator("#message-form")).toBeHidden();
       await page.setViewportSize({ width, height: 520 });
       await expect(address).toBeInViewport();
@@ -161,7 +202,7 @@ for (const width of [1440, 390]) test(`machine browser loads local services thro
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath("browser.png"), fullPage: true });
     if (mobile) {
-      await hit(page.getByRole("button", { name: "Restore split view" }));
+      await panelAction(page, "Restore split view", hit);
       await expect(page.locator("#message-form")).toBeInViewport();
       await expect(site.getByLabel("Page input")).toHaveValue("Keep page");
       await page.screenshot({ path: info.outputPath("browser-split.png"), fullPage: true });
@@ -267,6 +308,20 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
       await hit(page.getByRole("button", { name: "Choose session panel", exact: true }));
       await hit(page.getByRole("menuitem", { name: "Browser", exact: true }));
       await expect(input).toHaveValue("");
+      const header = page.getByRole("group", { name: "Session panel header" });
+      await expect(header.locator(".session-tools-actions button:visible")).toHaveCount(2);
+      await expect(header.getByLabel("Close agent", { exact: true })).toBeVisible();
+      await expect(page.locator(".browser-page:visible form button:visible")).toHaveCount(0);
+      if (id === 1) {
+        await page.screenshot({ path: info.outputPath("empty-issue-browser.png"), fullPage: true });
+        await hit(header.getByRole("button", { name: "Panel actions" }));
+        await expect(page.getByRole("menuitem", { name: "New browser tab" })).toHaveCount(0);
+        await expect(page.getByRole("menuitem", { name: "Restore session window" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Close session tools" })).toBeVisible();
+        await page.screenshot({ path: info.outputPath("issue-panel-actions.png"), fullPage: true });
+        await page.keyboard.press("Escape");
+        await expect(header.getByLabel("Close agent")).toBeVisible();
+      }
       await input.fill(`${port}/issue-${id}`);
       await input.press("Enter");
       await expect(site.locator("h1")).toHaveText(`/issue-${id}`);
@@ -291,7 +346,7 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
     await expect(site.locator("h1")).toHaveText("/issue-1");
     await issue(3);
     await expect(site.locator("h1")).toHaveText("/issue-3");
-    await hit(page.getByLabel("Restore session window"));
+    await panelAction(page, "Restore session window", hit);
     await site.getByLabel("Page input").fill("Floating page");
     await hit(page.locator("#project-issue-dialog-title button"));
     await expect(page.locator("#sessions-page")).toBeHidden();

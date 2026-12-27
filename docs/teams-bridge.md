@@ -21,7 +21,10 @@ Copilot interaction separately in erga. No Teams message can approve a draft.
 
 ## Setup
 
-1. Get the full `id` and current `generation` from `erga session info <session> --json`.
+1. For the server configuration, get the internal `id` and current `generation`
+   from the authenticated `GET /api/sessions` response. Match the machine,
+   directory and generation against `erga session info <session> --json`.
+   The CLI's eight-character ID is not a server configuration key.
    Use a dedicated session, not one connected to Agency. Get the tenant and user
    **object IDs** from Entra. For a group, use the chat ID in a copied Teams
    message link, URL-decoded once, not a title or a channel ID.

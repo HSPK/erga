@@ -1,13 +1,20 @@
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Portal } from "solid-js/web";
 import { previewAddress } from "../../../../src/protocol/browser-preview.ts";
-import { Button, Icon } from "../../components/index.ts";
+import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { scrollHeader } from "../../components/header-trail.tsx";
 import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { FileToolbar } from "../machines/file-toolbar.tsx";
 import { connectPreview, type PreviewRequest } from "./preview-connection.ts";
 import { browserState } from "./session-state.ts";
 import "./local-browser.css";
+
+export interface BrowserTabActions {
+  add(): void;
+  close(): void;
+  canAdd: boolean;
+  canClose: boolean;
+}
 
 interface BrowserProps {
   machineId: string;
@@ -19,6 +26,7 @@ interface BrowserProps {
   expanded: boolean;
   change(tabs: string[], index: number, expanded: boolean): void;
   consumeLink(): void;
+  actions(value: BrowserTabActions): void;
 }
 function newTab(href = "") {
   const [address, update] = createSignal(href);
@@ -59,6 +67,11 @@ export function LocalBrowser(props: BrowserProps) {
     if (props.hidden) return;
     const index = tabs().indexOf(active());
     if (index >= 0) props.change(tabs().map(tab => tab.address()), index, props.expanded);
+    props.actions({
+      add: () => add(), close: () => close(active()),
+      canAdd: tabs().length < 8 && !tabs().some(tab => !tab.address()),
+      canClose: tabs().length > 1 || !!active().address(),
+    });
   });
   function revealTab() {
     const tab = strip.querySelector<HTMLElement>('[aria-selected="true"]')?.parentElement;
@@ -83,7 +96,7 @@ export function LocalBrowser(props: BrowserProps) {
   return <section class="local-browser" aria-label="Local browser" hidden={props.hidden}>
     <Portal mount={props.tabHost}><div class="browser-tabs" hidden={props.hidden}>
       <div class="session-file-tabs" ref={strip} role="tablist" aria-label="Browser tabs" onKeyDown={keys} onWheel={scrollHeader}
-        hidden={props.hidden || tabs().length === 1 && !active().address()}>
+        hidden={props.hidden || tabs().length < 2}>
         <For each={tabs()}>{tab => {
           const label = () => tab.address().replace(/^http:\/\//, "").replace(/\/$/, "") || "New tab";
           const caption = () => {
@@ -100,9 +113,8 @@ export function LocalBrowser(props: BrowserProps) {
           </span>;
         }}</For>
       </div>
-      <Button class="button icon-button" aria-label="New browser tab" disabled={tabs().length === 1 && !active().address()} onClick={() => add()}><Icon name="plus" /></Button>
     </div></Portal>
-    <Show when={full()}><p class="session-tools-status" role="alert">Close a browser tab before opening another.</p></Show>
+    <Show when={full()}><EmptyState layout="inline" role="alert" message="Close a browser tab before opening another." /></Show>
     <For each={tabs()}>{tab => <BrowserPage tab={tab} active={!props.hidden && active() === tab} machineId={props.machineId} request={props.request} />}</For>
   </section>;
 }
@@ -159,15 +171,24 @@ function BrowserPage(props: Pick<BrowserProps, "machineId" | "request"> & { tab:
     if (tab.address()) open(tab.address());
   }));
   onCleanup(() => { disconnect?.(); closePendingPopup?.(); });
-  return <div class="browser-page" role="tabpanel" hidden={!props.active} aria-busy={loading()}>
+  return <div class="browser-page" role="tabpanel" hidden={!props.active} aria-busy={loading() && !error()}>
     <FileToolbar label="Local address" address={tab.address()} navigate={open}
-      trailing={<Button type="button" class="button icon-button" aria-label="Open in new tab" disabled={!tab.address()} onClick={external}><Icon name="expand" /></Button>}>
+      trailing={<Show when={tab.address()}>
+        <Button type="button" class="button icon-button" aria-label="Open in new tab" onClick={external}><Icon name="external-link" /></Button>
+      </Show>}>
+      <Show when={tab.address()}>
         <Button type="button" class="button icon-button" aria-label="Back" disabled={index() <= 0} onClick={() => jump(-1)}><Icon name="back" /></Button>
         <Button type="button" class="button icon-button" aria-label="Forward" disabled={index() >= history().length - 1} onClick={() => jump(1)}><Icon name="forward" /></Button>
-        <Button type="button" class="button icon-button" aria-label="Reload page" disabled={!tab.address()} onClick={() => open(tab.address())}><Icon name="refresh" /></Button>
+        <Button type="button" class="button icon-button" aria-label="Reload page" onClick={() => open(tab.address())}><Icon name="refresh" /></Button>
+      </Show>
     </FileToolbar>
-    <Show when={error()}><p role="alert" class="session-tools-status">{error()}</p></Show>
-    <Show when={loading()}><p role="status" class="session-tools-status">Opening…</p></Show>
+    <Show when={loading() || error()}>
+      <div class="browser-feedback">
+        <Show when={error()} fallback={<LoadingPlaceholder label="Opening…" />}>
+          <EmptyState layout="overlay" role="alert" message={error()} />
+        </Show>
+      </div>
+    </Show>
     <iframe ref={frame} hidden={loading() || !tab.address() || Boolean(error())} title="Browser preview" referrerpolicy="no-referrer"
       sandbox="allow-scripts allow-same-origin allow-forms allow-downloads" />
   </div>;

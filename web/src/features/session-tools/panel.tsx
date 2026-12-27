@@ -3,7 +3,7 @@ import { Dynamic } from "solid-js/web";
 import { textHint } from "../../shared/text-hint.ts";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { createStore, reconcile } from "solid-js/store";
-import { Button, EmptyState, Icon } from "../../components/index.ts";
+import { EmptyState, Icon } from "../../components/index.ts";
 import { HeaderTrail } from "../../components/header-trail.tsx";
 import { InventorySidebar, InventoryToolbar } from "../../components/inventory.tsx";
 import { toggleLazyDetails } from "../../components/disclosure.ts";
@@ -16,7 +16,8 @@ import { formatDuration } from "../../shared/format.ts";
 import { AgentsPanel } from "./agents-panel.tsx";
 import { TaskDetails, type BackgroundTask } from "./task-details.tsx";
 import { SessionFiles } from "./files.tsx";
-import { LocalBrowser } from "../browser/local-browser.tsx";
+import { LocalBrowser, type BrowserTabActions } from "../browser/local-browser.tsx";
+import { PanelActions, type PanelWindow } from "./panel-actions.tsx";
 import { createBrowserWorkspaces } from "./browser-workspaces.ts";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
@@ -97,12 +98,14 @@ function progress(status: string) {
   if (["failed", "error", "blocked", "needs_auth"].includes(value)) return "failed";
   return "pending";
 }
-export function SessionToolsPanel(props: { actions: () => ApplicationActions; children?: JSX.Element }) {
+export function SessionToolsPanel(props: { actions: () => ApplicationActions; window?: PanelWindow }) {
   let browserTabs!: HTMLDivElement;
   const stacked = () => sessionToolsView.stacked;
   const fullWidth = () => sessionToolsView.singlePanel || stacked();
   const workspace = () => view.sessionPanel === "browser" || view.sessionPanel === "files";
   const browsers = createBrowserWorkspaces();
+  const [browserActions, setBrowserActions] = createSignal<BrowserTabActions>();
+  createEffect(() => { if (!browsers.active()) setBrowserActions(undefined); });
   const [dragging, setDragging] = createSignal(false);
   let cancelDrag: (() => void) | undefined;
   createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, fullWidth()] as const, () => {
@@ -136,7 +139,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
     const open = !searchOpen();
     setSearchOpen(open);
     if (!open) setQuery("");
-    queueMicrotask(() => document.getElementById(open ? "session-tools-search" : "session-tools-search-toggle")?.focus({ preventScroll: true }));
+    queueMicrotask(() => (document.getElementById(open ? "session-tools-search" : "session-tools-search-toggle")
+      ?? document.getElementById("session-panel-actions"))?.focus({ preventScroll: true }));
   }
   const todoRows = createMemo(() => {
     const data = slot()?.data;
@@ -233,26 +237,15 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
               title={view.connection.degraded ? view.connection.reason : view.connection.label}
               aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
           </Show>
-          <Button id="session-tools-search-toggle" class="button icon-button" aria-label="Search session tools" hidden={workspace() || view.sessionPanel === "memory" || agentDetailOpen()}
-            aria-expanded={searchOpen()} aria-controls="session-tools-searchbar" data-active={searchOpen()} disabled={view.sessionPanel === "memory"} onClick={toggleSearch}><Icon name="search" /></Button>
-          <Button class="button icon-button" aria-label="Refresh session tools" hidden={workspace()}
-            disabled={refreshing() || (!agentDetailOpen() && (!available() || !sessionToolsView.online))}
-            aria-busy={refreshing()}
-            onClick={() => {
+          <PanelActions window={props.window} browser={browserActions()}
+            search={!workspace() && view.sessionPanel !== "memory" && !agentDetailOpen()}
+            searching={searchOpen()} toggleSearch={toggleSearch}
+            refreshable={!workspace()} refreshing={refreshing()}
+            refreshDisabled={refreshing() || (!agentDetailOpen() && (!available() || !sessionToolsView.online))}
+            refresh={() => {
               if (agentDetailOpen()) props.actions().sessionTools.subagentHistory.retry();
               if (available() && sessionToolsView.online) props.actions().sessionTools.refresh();
-            }}><Icon name="refresh" /></Button>
-          <Show when={view.sessionPanel === "browser" && (stacked() || sessionToolsView.browserExpanded)}>
-            <Button class="button icon-button" aria-label={sessionToolsView.browserExpanded ? "Restore split view" : "Expand browser"}
-              onClick={() => setTools("browserExpanded", value => !value)}>
-              <Icon name={sessionToolsView.browserExpanded ? "shrink" : "expand"} />
-            </Button>
-          </Show>
-          <Button class="button icon-button session-tools-collapse" aria-label="Close session tools" hidden={sessionToolsView.singlePanel}
-            onClick={() => props.actions().sessionTools.setPanel("")}>
-            <Icon name={stacked() ? "panel-top-close" : view.sessionPanelSide === "left" ? "panel-left-close" : "panel-right-close"} />
-          </Button>
-          {props.children}
+            }} collapse={() => props.actions().sessionTools.setPanel("")} />
         </div>
       </header>
       <Show when={status()}><p class="session-tools-status" role="status">{status()}</p></Show>
@@ -266,6 +259,7 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; ch
       }</Show>
       <For each={browsers.mounted()}>{owner =>
         <LocalBrowser tabHost={browserTabs} machineId={owner.machineId} request={props.actions().browserRequest}
+          actions={setBrowserActions}
           workspaceKey={owner.key} hidden={browsers.active() !== owner.key} expanded={sessionToolsView.browserExpanded}
           change={(tabs, index, expanded) => browsers.update(owner, tabs, index, expanded)}
           link={browsers.active() === owner.key && sessionToolsView.browserLink?.binding === owner.binding ? sessionToolsView.browserLink : null}

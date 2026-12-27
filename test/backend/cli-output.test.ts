@@ -22,14 +22,14 @@ test("human CLI displays connected unknown sessions as idle while JSON preserves
     capabilities: { read: true, prompt: true, interrupt: true, terminal: false },
   };
   printSessions([session]);
-  assert.match(output.pop()!, /\n  idle\s+Example/);
+  assert.match(output.pop()!, /\n  idle\s+\S{8}\s+Example/);
   printSessionInfo(session);
   assert.match(output.pop()!, /Activity\s+idle/);
   printSessions([{ ...session, connected: false }]);
-  assert.match(output.pop()!, /\n  offline\s+Example/);
+  assert.match(output.pop()!, /\n  offline\s+\S{8}\s+Example/);
   printSessions([{ ...session, activity: "running" }, { ...session, pendingInteractions: 1 }]);
-  assert.match(output.at(-1)!, /\n  working\s+Example/);
-  assert.match(output.pop()!, /\n  input\s+Example/);
+  assert.match(output.at(-1)!, /\n  working\s+\S{8}\s+Example/);
+  assert.match(output.pop()!, /\n  input\s+\S{8}\s+Example/);
   printJson(session);
   assert.equal(JSON.parse(output.pop()!).activity, "unknown");
 });

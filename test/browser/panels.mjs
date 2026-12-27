@@ -80,6 +80,11 @@ export async function openSidebar(page) {
   }
 }
 
+export async function panelAction(page, name, activate = item => item.click()) {
+  await activate(page.getByRole("button", { name: "Panel actions", exact: true }));
+  await activate(page.getByRole("menuitem", { name, exact: true }));
+}
+
 export async function openLaunchDialog(page) {
   await page.locator("#session-add").click();
   await page.getByRole("button", { name: "New session options" }).click();

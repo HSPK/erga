@@ -1,8 +1,9 @@
 import type { Command as CliCommand } from "commander";
 import type { ErgaClient } from "../client.js";
-import { printFields, printJson } from "./cli-output.js";
+import { cliSessionRef, printFields, printJson } from "./cli-output.js";
+import { shortId } from "../shared/short-id.js";
 import { display } from "./resource-cli.js";
-import { selectSession } from "./session-cli.js";
+import { selectSession, sessionArgument } from "./session-cli.js";
 import { registerBridgeCommands } from "./teams-bridge-cli.js";
 
 interface ConnectionClientOptions { server?: string; tokenFile?: string }
@@ -20,17 +21,17 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
       .option("--account <id>", "Exact account ID from accounts")
       .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
         const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>(), client = await clientFor(options);
-        display("Teams", operation === "status" ? await client.teamsStatus(options.account) : await client.teamsAccounts(), options.json);
+        display("Teams", operation === "status" ? cliSessionRef(await client.teamsStatus(options.account)) : await client.teamsAccounts(), options.json);
       });
   }
   teams.command("connect").description("Connect Teams to an exact session and optional Azure account")
-    .argument("<session>", "Session ID or unique match").option("--account <id>", "Exact account ID from accounts")
+    .argument("<session>", sessionArgument).option("--account <id>", "Exact account ID from accounts")
     .option("--json", "Output JSON").action(async (target: string, _options, command: CliCommand) => {
       const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>(), client = await clientFor(options);
       const session = selectSession(await client.sessions(), target);
       if (!session.connected || !session.capabilities.read || !session.capabilities.prompt) throw new Error("Session is unavailable for Teams");
       const result = await client.teamsControl("connect", session, options.account);
-      display("Teams connection receipt", result, options.json);
+      display("Teams connection receipt", cliSessionRef(result), options.json);
       if (result.status === "error") process.exitCode = 1;
     });
   teams.command("disconnect").description("Disconnect the current revision-bound Teams connection")
@@ -38,7 +39,7 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
     .option("--json", "Output JSON").action(async (_options, command: CliCommand) => {
       const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
       const result = await (await clientFor(options)).teamsControl("disconnect", undefined, options.account);
-      display("Teams connection receipt", result, options.json);
+      display("Teams connection receipt", cliSessionRef(result), options.json);
       if (result.status === "error") process.exitCode = 1;
     });
   teams.command("check").description("Check Teams connection, Azure account and service without sending messages")
@@ -46,7 +47,8 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
     .option("--json", "Output JSON")
     .action(async (_options, command: CliCommand) => {
       const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
-      const result = await (await clientFor(options)).teamsCheck(options.account);
+      const check = await (await clientFor(options)).teamsCheck(options.account);
+      const result = { ...check, connection: cliSessionRef(check.connection) };
       const current = result.connection.accountId
         ? result.accounts.accounts.find(account => account.id === result.connection.accountId)
         : result.accounts.accounts.find(account => account.current);
@@ -72,7 +74,7 @@ export function registerConnectionCommands(program: CliCommand, clientFor: Clien
       if (!text.trim() || text.length > 8192) throw new Error("Enter a Teams message between 1 and 8,192 characters");
       const options = command.optsWithGlobals<ConnectionClientOptions & { json?: boolean; account?: string }>();
       const result = await (await clientFor(options)).teamsSend(text, options.account);
-      if (options.json) printJson(result);
+      if (options.json) printJson({ ...result, target: shortId(result.target) });
       else printFields("Teams delivery", [
         ["Status", result.status], ["Message", result.id],
         ...(result.error ? [["Error", result.error] as const] : []),

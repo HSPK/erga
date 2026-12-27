@@ -11,6 +11,7 @@ import { ErgaClient } from "../../dist/client.js";
 import { emptyProjectPlan } from "../../dist/protocol/projects.js";
 import { startServer } from "../../dist/server.js";
 import { initialize } from "../../dist/shared/config.js";
+import { shortId } from "../../dist/shared/short-id.js";
 
 const execute = promisify(execFile);
 const cli = fileURLToPath(new URL("../../dist/cli.js", import.meta.url));
@@ -47,22 +48,26 @@ async function fixture(t: TestContext, persistence = {}) {
 
 test("issue leads survive collaboration and transfer independently of parent and link order", async t => {
   const { run, as, target, other } = await fixture(t);
-  const lead = `${target.machineId}:extension:demo`, helper = `${target.machineId}:extension:helper`;
+  const lead = shortId(`${target.machineId}:extension:demo`), helper = shortId(`${target.machineId}:extension:helper`);
   await run("issue", "create", "Parent", "--session", helper);
   await run("issue", "create", "Child", "--parent", "1", "--session", lead);
   const added = await as("demo", "issue", "update", "2", "--session", helper);
   assert.equal(added.issue.leadSessionId, lead);
   assert.deepEqual(added.issue.collaboratorSessionIds, [helper]);
+  assert.deepEqual((await run("issue", "list", "--session", lead)).issues.map((row: { leadSessionId: string }) => row.leadSessionId), [lead]);
+  assert.deepEqual((await run("project", "info", "--full")).plan.issues[1].sessionIds, [lead, helper]);
   assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "collaborator");
   await assert.rejects(as("helper", "issue", "update", "2", "--status", "In review"), /collaborator/);
   await assert.rejects(as("helper", "issue", "update", "2", "--lead-session", helper), /collaborator/);
   await assert.rejects(run("issue", "update", "2", "--unlink-session", lead), /before unlinking/);
-  await assert.rejects(run("issue", "update", "2", "--lead-session", `${other}:extension:demo`), /not linked/);
+  await assert.rejects(run("issue", "update", "2", "--lead-session", shortId(`${other}:extension:demo`)), /not linked/);
   const comment = await as("helper", "issue", "comment", "2", "Ready for the lead");
   await assert.rejects(run("issue", "update", "2", "--lead-session", helper, "--revision", String(added.revision)), /Project changed/);
   const handoff = await as("demo", "issue", "update", "2", "--lead-session", helper, "--revision", String(comment.revision));
   assert.deepEqual(handoff.issue.sessionIds, [lead, helper]);
   assert.deepEqual(handoff.issue.collaboratorSessionIds, [lead]);
+  assert.ok(handoff.issue.activity.at(-1).text.includes(helper));
+  assert.doesNotMatch(JSON.stringify(handoff), /:extension:/);
   assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "lead");
   await assert.rejects(as("demo", "issue", "delete", "2", "--yes"), /collaborator/);
   await as("helper", "issue", "update", "2", "--unlink-session", lead, "--status", "In review");
@@ -241,7 +246,7 @@ test("milestones and issues share Web progress, activity and inherited links, wi
   await run("milestone", "update", milestone.id, "--position", "2", "--title", "Preview");
   const { issue } = await run("issue", "create", "Ship", "--milestone", milestone.id, "--priority", "High");
   const child = await run("issue", "create", "Build", "--parent", issue.key, "--labels", "cli, web",
-    "--session", `${target.machineId}:extension:demo`);
+    "--session", shortId(`${target.machineId}:extension:demo`));
   assert.equal(child.issue.effectiveMilestoneId, milestone.id);
   assert.equal((await run("issue", "list", "--milestone", milestone.id)).issues.length, 2);
   await run("issue", "comment", "2", "Verified");
@@ -286,7 +291,9 @@ test("issue writes reject cross-project sessions, invalid dependencies and unkno
   await run("issue", "create", "Second", "--blocked-by", "1");
   await assert.rejects(run("issue", "update", "1", "--blocked-by", "2"), /dependencies/);
   await assert.rejects(run("issue", "update", "1", "--milestone", randomUUID()), /Milestone not found/);
-  await assert.rejects(run("issue", "update", "1", "--session", `${other}:extension:demo`), /409/);
+  await assert.rejects(run("issue", "update", "1", "--session", `${target.machineId}:extension:demo`), /8-character/);
+  await assert.rejects(run("issue", "list", "--session", "-V123456"), /Session not found/);
+  await assert.rejects(run("issue", "update", "1", "--session", shortId(`${other}:extension:demo`)), /409/);
   await assert.rejects(run("issue", "update", "OTHER-1", "--status", "Done"), /Issue not found/);
   const saved = await client.project(target);
   assert.equal(saved.revision, 2);

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { initialize } from "../../dist/shared/config.js";
+import { shortId } from "../../dist/shared/short-id.js";
 import { ErgaClient } from "../../dist/client.js";
 import { commandSchema, sessionAnnotationsSchema, type Session, type SessionAnnotations, type Command } from "../../dist/protocol.js";
 import { workspaceQuerySchema, type WorkspaceQuery, type WorkspaceReply, type SessionLaunchSettings } from "../../dist/protocol/machine-workspace-protocol.js";
@@ -67,7 +68,7 @@ async function fixture(context: TestContext, projectAlias?: string) {
         switch (query.operation) {
           case "session-open": case "session-fork":
             result = { operation: query.operation, id: failure === "mismatch" ? randomUUID() : query.id,
-              nativeSessionId: nativeId, cwd: "/fixture", launcher: query.launcher,
+              nativeSessionId: query.operation === "session-open" ? query.id : nativeId, cwd: "/fixture", launcher: query.launcher,
               attach: "SECRET-ATTACH TOKEN=private tmux attach" };
             break;
           case "session-capabilities":
@@ -152,8 +153,12 @@ async function fixture(context: TestContext, projectAlias?: string) {
           fingerprint: "PRIVATE-FINGERPRINT", result: { commandId: id, sessionId: session.id, generation: session.generation, status: "accepted" } }); return;
       }
       if (["events", "user-messages", "search"].some(endpoint => url.pathname.endsWith(`/${endpoint}`))) {
-        const page = { cursor: 0, oldestCursor: null, highWatermark: 0, hasEarlier: false, hasMore: false, historyEpoch: "native-epoch" };
-        send({ ...page, ...(url.pathname.endsWith("user-messages") ? { messages: [] } : { events: [] }) }); return;
+        const page = { cursor: 1, oldestCursor: 1, highWatermark: 1, hasEarlier: false, hasMore: false, historyEpoch: "native-epoch" };
+        const ref = { id: "event-one", sessionId: session.id, generation: "native:native-epoch", timestamp: new Date().toISOString() };
+        send({ ...page, ...(url.pathname.endsWith("user-messages")
+          ? { messages: [{ ...ref, sequence: 1, preview: "Hello" }] }
+          : { events: [{ sequence: 1, event: { ...ref, type: "user.message", data: { sessionId: "user data" } } }] }) });
+        return;
       }
       if (url.pathname === "/api/teams/accounts") {
         send({ status: "user", accounts: [{ name: "fixture@example.com", type: "user", current: false, id: accountId }] }); return;
@@ -185,7 +190,7 @@ async function fixture(context: TestContext, projectAlias?: string) {
   const tokenFile = join(home, "token");
   await writeFile(tokenFile, config.server.token, { mode: 0o600 });
   return { home, cli, client: new ErgaClient(`http://127.0.0.1:${address.port}`, config.server.token),
-    session, sessions, machines, machineId, queries, paths, commands, fingerprint, requestId, accountId, content,
+    session, token: shortId(session.id), sessions, machines, machineId, queries, paths, commands, fingerprint, requestId, accountId, content,
     tokenFile, reloads,
     fail: (mode: typeof failure) => { failure = mode; } };
 }
@@ -193,8 +198,10 @@ async function fixture(context: TestContext, projectAlias?: string) {
 test("extension reload CLI registers help and preserves exact batch targets, connection options and output", async context => {
   const f = await fixture(context);
   assert.match(await f.cli("session", "extension", "reload", "--help"), /--all[\s\S]*--machine[\s\S]*--json/);
-  const json = JSON.parse(await f.cli("session", "--local", "extension", "reload", f.session.nativeSessionId, "--json"));
+  const json = JSON.parse(await f.cli("session", "--local", "extension", "reload", f.token, "--json"));
   assert.equal(json.results[0].receipt.status, "queued");
+  assert.equal(json.results[0].sessionId, f.token);
+  assert.equal(json.results[0].receipt.sessionId, f.token);
   assert.deepEqual(f.reloads[0], { targets: [{
     commandId: json.results[0].commandId, sessionId: f.session.id, generation: "binding-1",
   }] });
@@ -202,7 +209,7 @@ test("extension reload CLI registers help and preserves exact batch targets, con
     "extension", "reload", "--all", "--machine", "fixture-host");
   assert.match(text, /Extension reload[\s\S]*Generation[\s\S]*Command[\s\S]*queued/);
   assert.match(text, /No automatic retries/);
-  assert.doesNotMatch(text, /DO-NOT-PRINT|PRIVATE|Bearer/);
+  assert.doesNotMatch(text, /DO-NOT-PRINT|PRIVATE|Bearer|:extension:/);
   assert.equal(f.paths.filter(path => path.url === "/api/sessions/extensions/reload").length, 2);
   assert.equal(f.paths.filter(path => path.url === "/api/sessions").length, 2, "one inventory read per batch");
   assert.equal(f.commands.length, 0);
@@ -211,8 +218,8 @@ test("extension reload CLI registers help and preserves exact batch targets, con
 test("extension reload resolves all targets before mutation and rejects ambiguous, duplicate or unbounded batches", async context => {
   const f = await fixture(context);
   f.sessions.push({ ...f.session, id: `${f.machineId}:extension:other`, nativeSessionId: "other" });
-  for (const args of [[], ["--all", f.session.id], ["--machine", "fixture-host", f.session.id],
-    [f.session.id, f.machineId], [f.session.id, f.session.nativeSessionId]]) {
+  for (const args of [[], ["--all", f.token], ["--machine", "fixture-host", f.token],
+    [f.token, f.machineId], [f.token, f.token]]) {
     await assert.rejects(f.cli("session", "extension", "reload", ...args));
   }
   assert.equal(f.reloads.length, 0);
@@ -224,7 +231,7 @@ test("extension reload resolves all targets before mutation and rejects ambiguou
 test("extension reload prints per-target failures and never retries ambiguous HTTP mutations", async context => {
   const f = await fixture(context);
   f.fail("stale");
-  await assert.rejects(f.cli("session", "extension", "reload", f.session.id, "--json"), error => {
+  await assert.rejects(f.cli("session", "extension", "reload", f.token, "--json"), error => {
     assert.ok(error instanceof Error && "stdout" in error);
     assert.equal(JSON.parse(String(error.stdout)).results[0].status, "not_sent");
     return true;
@@ -236,7 +243,7 @@ test("extension reload prints per-target failures and never retries ambiguous HT
     }] }), /unconfirmed[\s\S]*[Nn]o automatic retry|[Nn]o automatic retry[\s\S]*command IDs/);
   }
   f.fail("http");
-  await assert.rejects(f.cli("session", "extension", "reload", f.session.id), /Synthetic permission failure/);
+  await assert.rejects(f.cli("session", "extension", "reload", f.token), /Synthetic permission failure/);
   assert.equal(f.reloads.length, 5);
 });
 
@@ -269,13 +276,17 @@ test("launch CLI registers help and sends exact create/fork/settings/Herdr reque
   assert.match(await f.cli("session", "create", "--help"), /--cwd[\s\S]*--launcher[\s\S]*--herdr-new-session/);
   assert.match(await f.cli("session", "launch", "--help"), /capabilities[\s\S]*settings[\s\S]*herdr-sessions/);
   const receipt = JSON.parse(await f.cli("session", "--local", "create", "fixture-host", "--cwd", "/project", "--json"));
-  assert.equal(receipt.sessionId, f.session.id);
-  assert.equal(receipt.nativeSessionId, f.session.nativeSessionId);
+  const create = f.queries.at(-1);
+  assert.ok(create?.operation === "session-open");
+  assert.equal(receipt.sessionId, shortId(`${f.machineId}:extension:${create.id}`));
+  assert.ok(!JSON.stringify(receipt).includes(create.id));
+  assert.equal(receipt.nativeSessionId, undefined);
   assert.equal(receipt.attach, undefined);
   assert.doesNotMatch(JSON.stringify(receipt), /SECRET|private|DO-NOT-PRINT/);
-  assert.deepEqual(f.queries.at(-1), { operation: "session-open", id: receipt.id, cwd: "/project", launcher: "tmux" });
-  const text = await f.cli("session", "fork", f.session.nativeSessionId);
-  assert.match(text, /Session launch[\s\S]*nativeSessionId[\s\S]*sessionId/);
+  assert.deepEqual(create, { operation: "session-open", id: create.id, cwd: "/project", launcher: "tmux" });
+  const text = await f.cli("session", "fork", f.token);
+  assert.match(text, /Session launch[\s\S]*sessionId/);
+  assert.ok(text.includes(f.token) && !text.includes(f.session.nativeSessionId));
   assert.doesNotMatch(text, /SECRET|attach|TOKEN/);
   const fork = f.queries.at(-1);
   assert.ok(fork?.operation === "session-fork");
@@ -309,13 +320,19 @@ test("launch CLI registers help and sends exact create/fork/settings/Herdr reque
   ]) await assert.rejects(f.cli(...args));
   assert.equal(f.queries.length, before);
   f.sessions.push({ ...f.session, id: "another:extension:" + f.session.nativeSessionId, machineId: "another" });
-  await assert.rejects(f.cli("session", "fork", f.session.nativeSessionId), /Ambiguous session/);
+  await assert.rejects(f.cli("session", "fork", f.session.nativeSessionId), /8-character/);
   f.machines.push({ id: randomUUID(), hostname: "fixture-host", connected: true });
   await assert.rejects(f.cli("session", "create", "fixture-host"), /Ambiguous machine/);
   assert.equal(f.queries.length, before);
   for (const mode of ["http", "drop", "mismatch", "invalid"] as const) {
     f.fail(mode);
-    await assert.rejects(f.cli("session", "create", f.machineId, "--json"), mode === "http" ? /Synthetic permission failure/ : /unconfirmed|No automatic retry/);
+    await assert.rejects(f.cli("session", "create", f.machineId, "--json"), error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, mode === "http" ? /Synthetic permission failure/ : /unconfirmed|No automatic retry/);
+      const query = f.queries.at(-1);
+      assert.ok(query?.operation === "session-open" && !error.message.includes(query.id));
+      return true;
+    });
     assert.equal(f.queries.length, before + ["http", "drop", "mismatch", "invalid"].indexOf(mode) + 1);
   }
 });
@@ -378,57 +395,67 @@ test("machine CLI exposes bounded directory/file/search/download/terminal operat
 
 test("session tools preserve epoch/paging, revision, request fingerprints and receipt privacy", async context => {
   const f = await fixture(context);
-  const history = JSON.parse(await f.cli("session", "history", f.session.nativeSessionId, "--tail", "--view", "conversation", "--limit", "25", "--history-epoch", "native-epoch", "--json"));
+  const history = JSON.parse(await f.cli("session", "history", f.token, "--tail", "--view", "conversation", "--limit", "25", "--history-epoch", "native-epoch", "--json"));
   assert.equal(history.historyEpoch, "native-epoch");
+  assert.equal(history.events[0].event.sessionId, f.token);
+  assert.equal(history.events[0].event.data.sessionId, "user data");
   const historyUrl = new URL(f.paths.at(-1)!.url, "http://fixture");
   assert.equal(historyUrl.pathname, `/api/sessions/${encodeURIComponent(f.session.id)}/events`);
   assert.equal(historyUrl.searchParams.get("limit"), "25");
   assert.equal(historyUrl.searchParams.get("tail"), "true");
   assert.equal(historyUrl.searchParams.get("historyEpoch"), "native-epoch");
   assert.equal(historyUrl.searchParams.get("view"), "conversation");
-  assert.match(await f.cli("session", "event", f.session.nativeSessionId, "event-one", "--sequence", "1", "--history-epoch", "native-epoch"), /full event contents/);
-  assert.equal(JSON.parse(await f.cli("session", "tool", f.session.nativeSessionId, "tool-one", "--agent-id", "agent-one",
+  const detail = await f.cli("session", "event", f.token, "event-one", "--sequence", "1", "--history-epoch", "native-epoch");
+  assert.match(detail, /full event contents/);
+  assert.ok(detail.includes(f.token) && !detail.includes(f.session.id));
+  assert.equal(JSON.parse(await f.cli("session", "tool", f.token, "tool-one", "--agent-id", "agent-one",
     "--event-id", "event-one", "--history-epoch", "native-epoch", "--json")).tool.output, "explicit tool output");
   const toolUrl = new URL(f.paths.at(-1)!.url, "http://fixture");
   assert.equal(toolUrl.searchParams.get("agentId"), "agent-one"); assert.equal(toolUrl.searchParams.get("eventId"), "event-one");
-  await assert.rejects(f.cli("session", "event", f.session.nativeSessionId, "event-one", "--history-epoch", "stale"), /Native history changed/);
-  await f.cli("session", "messages", f.session.nativeSessionId, "--before", "12", "--snapshot", "50");
-  await f.cli("session", "search", f.session.nativeSessionId, "hello & world", "--after", "0");
+  await assert.rejects(f.cli("session", "event", f.token, "event-one", "--history-epoch", "stale"), /Native history changed/);
+  const messages = JSON.parse(await f.cli("session", "messages", f.token, "--before", "12", "--snapshot", "50", "--json"));
+  assert.equal(messages.messages[0].sessionId, f.token);
+  await f.cli("session", "search", f.token, "hello & world", "--after", "0");
   assert.equal(new URL(f.paths.at(-1)!.url, "http://fixture").searchParams.get("q"), "hello & world");
-  assert.equal(JSON.parse(await f.cli("session", "inspect", f.session.nativeSessionId, "models", "--json")).snapshot.kind, "models");
-  await assert.rejects(f.cli("session", "inspect", f.session.nativeSessionId, "quota"), /advertise/);
-  const requests = JSON.parse(await f.cli("session", "requests", f.session.nativeSessionId, "--json"));
+  const inspection = JSON.parse(await f.cli("session", "inspect", f.token, "models", "--json"));
+  assert.equal(inspection.snapshot.kind, "models");
+  assert.equal(inspection.sessionId, f.token);
+  await assert.rejects(f.cli("session", "inspect", f.token, "quota"), /advertise/);
+  const requests = JSON.parse(await f.cli("session", "requests", f.token, "--json"));
+  assert.equal(requests.sessionId, f.token);
   assert.equal(requests.requests[0].fingerprint, f.fingerprint);
-  const receipt = JSON.parse(await f.cli("session", "respond", f.session.nativeSessionId, f.requestId, "--fingerprint", f.fingerprint,
+  const receipt = JSON.parse(await f.cli("session", "respond", f.token, f.requestId, "--fingerprint", f.fingerprint,
     "--response", '{"action":"allow_once"}', "--json"));
   assert.equal(receipt.status, "accepted");
   assert.equal(f.commands.at(-1)?.kind, "respond");
   const response = f.commands.at(-1);
   assert.ok(response?.kind === "respond");
   assert.equal(response.requestFingerprint, f.fingerprint); assert.deepEqual(response.response, { action: "allow_once" });
-  await assert.rejects(f.cli("session", "respond", f.session.nativeSessionId, f.requestId, "--fingerprint", "d".repeat(64),
+  await assert.rejects(f.cli("session", "respond", f.token, f.requestId, "--fingerprint", "d".repeat(64),
     "--response", '{"action":"deny"}'), /changed/);
   assert.equal(f.commands.length, 1);
-  const annotations = JSON.parse(await f.cli("session", "annotations", f.session.nativeSessionId, "--revision", "0", "--name", "Research",
+  const annotations = JSON.parse(await f.cli("session", "annotations", f.token, "--revision", "0", "--name", "Research",
     "--tags", "work,review", "--json"));
   assert.deepEqual(annotations, { name: "Research", tags: ["work", "review"], revision: 1 });
-  await assert.rejects(f.cli("session", "annotations", f.session.nativeSessionId, "--revision", "0", "--name", "Old"), /Annotations changed/);
-  assert.match(await f.cli("session", "annotations", f.session.nativeSessionId), /Research/);
-  await f.cli("session", "star", f.session.nativeSessionId);
-  await f.cli("session", "star", f.session.nativeSessionId, "--off");
+  await assert.rejects(f.cli("session", "annotations", f.token, "--revision", "0", "--name", "Old"), /Annotations changed/);
+  assert.match(await f.cli("session", "annotations", f.token), /Research/);
+  assert.equal(JSON.parse(await f.cli("session", "star", f.token, "--json")).favorites.items[0].sessionId, f.token);
+  await f.cli("session", "star", f.token, "--off");
   await f.cli("machine", "star", f.machineId, "/fixture");
   assert.equal(JSON.parse(await f.cli("session", "stars", "--json")).revision, 0);
   assert.match(await f.cli("machine", "stars"), /Project favorites/);
   const safe = await f.cli("session", "receipt", receipt.commandId, "--json");
+  assert.equal(JSON.parse(safe).command.sessionId, f.token);
+  assert.equal(JSON.parse(safe).result.sessionId, f.token);
   assert.doesNotMatch(safe, /PRIVATE|pendingCommand|fingerprint/);
   const before = f.commands.length;
   for (const args of [
-    ["history", f.session.nativeSessionId, "--after", "1", "--tail"],
-    ["history", f.session.nativeSessionId, "--limit", "501"],
-    ["search", f.session.nativeSessionId, "x", "--limit", "101"],
-    ["annotations", f.session.nativeSessionId, "--name", "No revision"],
-    ["annotations", f.session.nativeSessionId, "--revision", "1", "--tags", "same,SAME"],
-    ["respond", f.session.nativeSessionId, f.requestId, "--fingerprint", f.fingerprint, "--response", '{"action":"allow_forever"}'],
+    ["history", f.token, "--after", "1", "--tail"],
+    ["history", f.token, "--limit", "501"],
+    ["search", f.token, "x", "--limit", "101"],
+    ["annotations", f.token, "--name", "No revision"],
+    ["annotations", f.token, "--revision", "1", "--tags", "same,SAME"],
+    ["respond", f.token, f.requestId, "--fingerprint", f.fingerprint, "--response", '{"action":"allow_forever"}'],
   ]) await assert.rejects(f.cli("session", ...args));
   assert.equal(f.commands.length, before);
 });
@@ -440,19 +467,19 @@ test("image prompts validate bounded local PNG/JPEG data before one-shot SDK del
   await writeFile(image, Buffer.from(png, "base64")); await writeFile(invalid, "not an image");
   await writeFile(large, Buffer.alloc(MAX_IMAGE_BYTES + 1));
   assert.match(await f.cli("session", "send-images", "--help"), /--image[\s\S]*--mode/);
-  assert.equal(JSON.parse(await f.cli("session", "send-images", f.session.nativeSessionId, "", "--image", image, "--mode", "enqueue", "--json")).status, "accepted");
+  assert.equal(JSON.parse(await f.cli("session", "send-images", f.token, "", "--image", image, "--mode", "enqueue", "--json")).status, "accepted");
   const query = f.commands.at(-1); assert.ok(query?.kind === "prompt");
   assert.equal(query.text, ""); assert.equal(query.mode, "enqueue");
   assert.deepEqual(query.attachments, [{ mimeType: "image/png", data: png, name: "test.png" }]);
-  assert.match(await f.cli("session", "send-images", f.session.nativeSessionId, "Explain", "--image", ...Array(10).fill(image)), /Delivery[\s\S]*accepted/);
+  assert.match(await f.cli("session", "send-images", f.token, "Explain", "--image", ...Array(10).fill(image)), /Delivery[\s\S]*accepted/);
   const codex: Session = { ...f.session, adapter: "codex", id: `${f.machineId}:codex:${f.session.nativeSessionId}` };
   f.sessions.push(codex);
-  await f.cli("session", "send-images", codex.id, "", "--image", ...Array(17).fill(image));
+  await f.cli("session", "send-images", shortId(codex.id), "", "--image", ...Array(17).fill(image));
   const batch = f.commands.at(-1);
   assert.ok(batch?.kind === "prompt" && batch.attachments?.length === 17);
   assert.equal(batch.attachments[16]?.data, png);
   for (const text of ["", "/tmp/example.png compare with @src/app.ts"]) {
-    await f.cli("session", "send-images", codex.id, text, "--image", image, "--mode", "enqueue");
+    await f.cli("session", "send-images", shortId(codex.id), text, "--image", image, "--mode", "enqueue");
     const sent = f.commands.at(-1);
     assert.ok(sent?.kind === "prompt");
     assert.equal(sent.sessionId, codex.id);
@@ -460,16 +487,16 @@ test("image prompts validate bounded local PNG/JPEG data before one-shot SDK del
     assert.equal(sent.mode, "enqueue");
     assert.deepEqual(sent.attachments, query.attachments);
   }
-  await assert.rejects(f.cli("session", "send-images", codex.id, "/model /tmp/example", "--image", image), /only to prompts/);
+  await assert.rejects(f.cli("session", "send-images", shortId(codex.id), "/model /tmp/example", "--image", image), /only to prompts/);
   f.sessions.pop();
   const count = f.commands.length;
   const invalidCases: [string, string[]][] = [["/help", [image]], ["hi", [invalid]], ["hi", [large]],
     ["hi", Array(11).fill(image)]];
   for (const [text, files] of invalidCases) {
-    await assert.rejects(f.cli("session", "send-images", f.session.nativeSessionId, text, "--image", ...files));
+    await assert.rejects(f.cli("session", "send-images", f.token, text, "--image", ...files));
   }
   f.session.capabilities.input!.images = false;
-  await assert.rejects(f.cli("session", "send-images", f.session.nativeSessionId, "hi", "--image", image), /advertise/);
+  await assert.rejects(f.cli("session", "send-images", f.token, "hi", "--image", image), /advertise/);
   assert.equal(f.commands.length, count);
 });
 
@@ -477,12 +504,13 @@ test("Teams control uses exact session generation, selected account and connecti
   const f = await fixture(context);
   assert.match(await f.cli("conn", "teams", "--help"), /status[\s\S]*accounts[\s\S]*connect[\s\S]*disconnect/);
   assert.equal(JSON.parse(await f.cli("conn", "teams", "accounts", "--json")).accounts[0].id, f.accountId);
-  const result = JSON.parse(await f.cli("conn", "teams", "connect", f.session.nativeSessionId, "--account", f.accountId, "--json"));
+  const result = JSON.parse(await f.cli("conn", "teams", "connect", f.token, "--account", f.accountId, "--json"));
+  assert.equal(result.sessionId, f.token);
   assert.equal(result.status, "connecting"); assert.equal(result.generation, f.session.generation); assert.equal(result.accountId, f.accountId);
   assert.match(await f.cli("conn", "teams", "status", "--account", f.accountId), /connecting/);
   assert.match(await f.cli("conn", "teams", "disconnect", "--account", f.accountId), /disconnected/);
   await assert.rejects(f.cli("conn", "teams", "disconnect"), /no connected session/);
-  await assert.rejects(f.cli("conn", "teams", "connect", f.session.nativeSessionId, "--account", "bad"), /Invalid/);
+  await assert.rejects(f.cli("conn", "teams", "connect", f.token, "--account", "bad"), /Invalid/);
 });
 
 test("ErgaClient rejects cross-bound mutation responses without retrying", async context => {
