@@ -5,10 +5,11 @@ import { RequestFailure, failureMessage, type Request } from "../shared/request.
 import { isRecord } from "../shared/guards.ts";
 import type { ApplicationActions } from "./contracts.ts";
 
-export function createBrowserRequests(request: Request): Pick<ApplicationActions, "browserRequest" | "previewSettings"> {
+export function createBrowserRequests(request: Request): Pick<ApplicationActions, "browserRequest" | "previewSettings" | "previewShares"> {
   return {
     browserRequest: body => request("/api/browser", { method: "POST", body }),
     previewSettings: body => request("/api/browser/settings", body ? { method: "PUT", body } : {}),
+    previewShares: body => request("/api/browser/shares", { method: "POST", body }),
   };
 }
 

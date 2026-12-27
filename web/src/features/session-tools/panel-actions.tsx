@@ -59,6 +59,11 @@ export function PanelActions(props: {
               document.getElementById("session-tools-search")?.focus({ preventScroll: true });
             }}>
             <Show when={browser() && props.browser}>{tabs => <>
+              <Show when={tabs().share}>{share =>
+                <DropdownMenu.Item class="context-item" onSelect={() => share()()}>
+                  <Icon name="link" />Share preview
+                </DropdownMenu.Item>
+              }</Show>
               <Show when={tabs().canAdd}>
                 <DropdownMenu.Item class="context-item" onSelect={() => tabs().add()}>
                   <Icon name="plus" />New browser tab

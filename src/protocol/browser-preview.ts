@@ -15,6 +15,25 @@ export const previewTarget = z.object({
 }).strict();
 export type PreviewTarget = z.infer<typeof previewTarget>;
 
+const shareIdentity = z.object({ id: z.string().regex(/^[a-f0-9]{32}$/), revision: z.string().uuid() }).strict();
+export const previewPassword = z.string().min(12).max(128).refine(value => value.trim().length >= 12 && !/[\r\n\0]/.test(value));
+export const previewShareRequest = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("list") }).strict(),
+  z.object({ operation: z.literal("create"), target: previewTarget, password: previewPassword }).strict(),
+  shareIdentity.extend({ operation: z.literal("change"), password: previewPassword }),
+  shareIdentity.extend({ operation: z.literal("stop") }),
+]);
+export type PreviewShareRequest = z.infer<typeof previewShareRequest>;
+export const previewShare = shareIdentity.extend({
+  target: previewTarget, url: z.string().regex(/^https:\/\/erga-preview-share-[a-f0-9]{32}\.[a-z0-9.-]+\/$/).nullable(),
+});
+export type PreviewShare = z.infer<typeof previewShare>;
+export const previewShareList = z.object({ shares: z.array(previewShare).max(32) }).strict();
+
+export function samePreviewTarget(left: PreviewTarget, right: PreviewTarget) {
+  return left.machineId === right.machineId && left.host === right.host && left.port === right.port;
+}
+
 export function previewAddress(input: string) {
   const value = input.trim();
   if (value.length > 8192 || /[\x00-\x1f\\]/.test(value)) return;

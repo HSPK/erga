@@ -425,13 +425,34 @@ preview hosts. Check that a proxied wildcard CNAME points to
 `<tunnel-uuid>.cfargotunnel.com`. Cloudflare Universal SSL normally covers
 this first level, not `*.preview.example.com`. No route to port 5173 is needed.
 
-Each preview uses a one-time authorization and a host-only cookie bound to your
+Each private preview uses a one-time authorization and a host-only cookie bound to your
 browser sign-in and the current daemon connection. Sharing the URL does not
 grant access. Sign-out, daemon replacement and 30 minutes without another
 request revoke access. Use trusted development services: their scripts run in
 your browser. The proxy supports same-origin HTTP, streaming and WebSockets,
 not upstream cookies, HTTP authentication, cross-origin redirects, or rewriting
 hard-coded URLs inside scripts. Use relative URLs for APIs and hot reload.
+
+### Share a preview with a password
+
+Open a local service, then choose **Panel actions (⋯) → Share preview** or
+the link button in **Machines**. Keep the generated password or enter your
+own (12–128 characters). Choose **Create link** and copy the link and password
+separately. The password is shown only when created or changed. Guests open
+the shared link in their own browser and do not need an erga account.
+
+The shared link opens the current page but grants interactive access to the
+**whole service on that machine and port**, including forms, API writes and
+WebSockets. It also reaches any replacement service started at the same address.
+Sharing stays enabled until you stop it, even after closing Browser, signing out
+or restarting erga. The machine and service must be online. The server stores
+share settings and salted password hashes in `$ERGA_HOME/preview-shares.json`.
+Visitors may need to re-enter their password after a restart.
+
+Use **Settings → General → Shared previews → Manage** to copy a service link,
+change the password or stop sharing. Changing the password keeps the link;
+both changes disconnect existing guest connections. Changing the preview
+domain changes the host used for links. A disabled domain suspends access.
 
 ## CLI Reference
 

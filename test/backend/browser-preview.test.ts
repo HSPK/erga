@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer, request, type Server } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -17,6 +18,18 @@ const port = (server: Server) => {
   assert.ok(address && typeof address !== "string");
   return address.port;
 };
+
+const client = (url: string) =>
+  (host: string, path: string, headers: Record<string, string> = {}, body?: string, method = body === undefined ? "GET" : "POST") =>
+    new Promise<{ status: number; text: string; cookie?: string | undefined; location?: string | undefined }>((resolve, reject) => {
+      const req = request(url + path, { method, headers: { ...headers, host } }, res => {
+        let text = "";
+        res.on("data", chunk => text += chunk);
+        res.on("end", () => resolve({ status: res.statusCode!, text, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0], location: res.headers.location }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
 
 test("browser addresses are explicit loopback HTTP services", () => {
   assert.equal(previewAddress("5173/app?q=1#here")?.href, "http://localhost:5173/app?q=1#here");
@@ -82,16 +95,7 @@ test("isolated preview streams the owning daemon's HTTP and WebSocket service un
     echo.close(); local.close();
     await rm(home, { recursive: true, force: true });
   });
-  const call = (host: string, path: string, headers: Record<string, string> = {}, body?: string, method = body === undefined ? "GET" : "POST") =>
-    new Promise<{ status: number; text: string; cookie?: string | undefined; location?: string | undefined }>((resolve, reject) => {
-      const req = request(url + path, { method, headers: { ...headers, host } }, res => {
-        let text = "";
-        res.on("data", chunk => text += chunk);
-        res.on("end", () => resolve({ status: res.statusCode!, text, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0], location: res.headers.location }));
-      });
-      req.on("error", reject);
-      req.end(body);
-    });
+  const call = client(url);
   const app = new URL(origin).host;
   const login = await call(app, "/api/auth/login", { origin, authorization: `Bearer ${token}` }, "");
   assert.ok(login.cookie);
@@ -152,3 +156,100 @@ async function listenThenClose() {
   await new Promise<void>(resolve => server.close(() => resolve()));
   return reserved;
 }
+
+test("password shares persist independently, protect interactive traffic and revoke active visitors", { timeout: 30000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "erga-share-"));
+  const host = "127.0.0.1", machineId = "only-this-machine", token = randomBytes(32).toString("hex");
+  const password = randomBytes(18).toString("hex"), replacement = randomBytes(18).toString("hex");
+  let hits = 0;
+  const website = createServer(async (req, res) => {
+    hits++;
+    let data = "";
+    for await (const chunk of req) data += chunk;
+    res.end(JSON.stringify({ data, url: req.url, cookie: req.headers.cookie, auth: req.headers.authorization }));
+  });
+  const echo = new WebSocketServer({ server: website });
+  echo.on("connection", socket => socket.on("message", message => socket.send(message)));
+  website.listen(0, host);
+  await once(website, "listening");
+  let server = await startServer({ home, host, port: 0, token });
+  const servicePort = port(server.server);
+  const url = `http://${host}:${servicePort}`, call = client(url);
+  const start = () => startDaemon({ home, host, port: 0, token, machineId, workspaceRoot: home, upstream: { url, token } });
+  let daemon = await start();
+  t.after(async () => {
+    await daemon.close(); await server.close();
+    for (const peer of echo.clients) peer.terminate();
+    echo.close(); website.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const app = "console.example.com", origin = `https://${app}`, route = "/api/browser/shares";
+  async function login() {
+    const result = await call(app, "/api/auth/login", { origin, authorization: `Bearer ${token}` }, "");
+    assert.ok(result.cookie);
+    return { cookie: result.cookie, origin };
+  }
+  let owner = await login();
+  const manage = (input: object) => call(app, route, owner, JSON.stringify(input));
+  const target = { machineId, host, port: port(website) };
+  const create = () => manage({ operation: "create", password, target });
+  assert.equal((await call(app, route, {}, "{}")).status, 403);
+  assert.equal((await manage({ operation: "create", target, password: "short" })).status, 400);
+  assert.equal((await manage({ operation: "create", target: { ...target, host: "external.test" }, password })).status, 400);
+  const result = await create();
+  assert.equal(result.status, 200);
+  assert.ok(!result.text.includes(password) && !result.text.includes("digest"));
+  const share = JSON.parse(result.text).shares[0];
+  const site = new URL(share.url);
+  const path = join(home, "preview-shares.json");
+  assert.ok(!(await readFile(path, "utf8")).includes(password));
+  if (process.platform !== "win32") assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await create()).status, 409);
+  const unlock = (value: string, next = "/page") => call(site.host, "/.erga/unlock",
+    { origin: site.origin, "content-type": "application/x-www-form-urlencoded" }, new URLSearchParams({ password: value, next }).toString());
+  assert.match((await call(site.host, "/page")).text, /Share password/);
+  assert.equal((await call(site.host, "/update", {}, "no")).status, 401);
+  const unauthenticated = new WebSocket(url.replace("http:", "ws:") + "/events", { headers: { host: site.host, origin: site.origin } });
+  await assert.rejects(once(unauthenticated, "open"), /401/);
+  assert.equal((await unlock(replacement)).status, 401);
+  assert.equal(hits, 0);
+  const opened = await unlock(password, "//outside.example/");
+  assert.equal(opened.location, site.origin + "/");
+  assert.ok(opened.cookie);
+  const guest = { origin: site.origin, cookie: opened.cookie };
+  assert.equal((await call(app, route, { ...guest, origin }, JSON.stringify({ operation: "list" }))).status, 401);
+  assert.equal((await call(site.host, "/update", { ...guest, origin: "https://outside.example" }, "no")).status, 403);
+  await call(app, "/api/auth/logout", owner, "");
+  const updated = await call(site.host, "/update", { ...guest, authorization: "not-for-upstream" }, "interactive");
+  assert.deepEqual(JSON.parse(updated.text), { data: "interactive", url: "/update" });
+  const socket = new WebSocket(url.replace("http:", "ws:") + "/events", { headers: { ...guest, host: site.host } });
+  await once(socket, "open");
+  socket.send("hello");
+  assert.equal(String((await once(socket, "message"))[0]), "hello");
+  owner = await login();
+  const closed = once(socket, "close");
+  const change = await manage({ operation: "change", id: share.id, revision: share.revision, password: replacement });
+  assert.equal(change.status, 200);
+  await closed;
+  assert.equal((await call(site.host, "/update", guest, "invalid")).status, 401);
+  assert.equal((await unlock(password)).status, 401);
+  await daemon.close();
+  await server.close();
+  server = await startServer({ home, host, port: servicePort, token });
+  const current = JSON.parse((await manage({ operation: "list" })).text).shares[0];
+  assert.equal(current.url, share.url);
+  const again = await unlock(replacement);
+  assert.ok(again.cookie);
+  const access = { origin: site.origin, cookie: again.cookie };
+  assert.equal((await call(site.host, "/page", access)).status, 503);
+  daemon = await start();
+  let retry = await call(site.host, "/page", access);
+  for (let i = 0; i < 50 && retry.status === 503; i++) { await delay(30); retry = await call(site.host, "/page", access); }
+  assert.equal(retry.status, 200);
+  for (let i = 0; i < 10; i++) assert.equal((await unlock("short")).status, 401);
+  assert.equal((await unlock(replacement)).status, 429);
+  assert.equal((await call(site.host, "/page", access)).status, 200);
+  assert.equal((await manage({ operation: "stop", id: share.id, revision: share.revision })).status, 409);
+  assert.equal((await manage({ operation: "stop", id: current.id, revision: current.revision })).status, 200);
+  assert.equal((await call(site.host, "/page", access)).status, 404);
+});

@@ -13,6 +13,7 @@ import { BoundedHistoryReader, HistoryProxy } from "./history/history-rpc.js";
 import { WebAuth, WebAuthError } from "./http/web-auth.js";
 import { BrowserPreviews } from "./http/browser-previews.js";
 import { PreviewSettings } from "./http/preview-settings.js";
+import { PreviewShares } from "./http/preview-shares.js";
 import { BrowserSync } from "./http/browser-sync.js";
 import { SessionPush, type PushSender } from "./http/session-push.js";
 import { InteractionProxy, InspectionProxy, type InteractionRead, type InspectionRead } from "./sessions/session-read-rpc.js";
@@ -49,6 +50,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   await mkdir(directory, { recursive: true, mode: 0o700 });
   await requirePrivate(directory, true);
   const preview = await PreviewSettings.load(options.home, options.preview);
+  const shares = await PreviewShares.load(options.home, preview);
   const bridgeConfig = await readBridgeConfig(options.home);
   const store = await RuntimeStore.open(join(directory, "server.sqlite"), options.persistence);
   const daemons = new Map<string, WebSocket>();
@@ -77,7 +79,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const injectedHistory = options.historyRead ? new BoundedHistoryReader(options.historyRead, options.historyTimeoutMs) : undefined;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_COMMAND_BYTES });
   const browserAuth = new WebAuth(options.token, store, loginToken);
-  const previews = new BrowserPreviews(preview, browserAuth, id => daemons.get(id), options.token);
+  const previews = new BrowserPreviews(preview, shares, browserAuth, id => daemons.get(id), options.token);
   const machineTerminals = new MachineTerminalRelay(browserAuth, id => daemons.get(id), socket => terminalDaemons.has(socket));
   const browserWss = new WebSocketServer({ noServer: true, maxPayload: 36 * 1024,
     perMessageDeflate: {

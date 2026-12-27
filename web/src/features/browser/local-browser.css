@@ -6,6 +6,21 @@
 .browser-tabs .session-file-tab-select, .browser-page .file-address {
   font: var(--panel-title-weight) var(--text-list)/var(--panel-title-line) var(--ui-font);
 }
+@media (any-pointer: coarse), (max-width: 820px) {
+  /* Keep the native input at the iOS zoom threshold while matching the address label. */
+  .browser-page .file-address { height: 30px; overflow: clip; }
+  .browser-page .file-address .file-path-input {
+    --input-scale: calc(var(--list-px) / var(--input-px));
+    font-size: var(--text-input);
+    line-height: calc(var(--panel-title-line) / var(--input-scale));
+    width: calc(100% / var(--input-scale));
+    height: calc(100% / var(--input-scale));
+    padding: 0 calc(8px / var(--input-scale));
+    border-radius: calc(var(--radius) / var(--input-scale));
+    transform: scale(var(--input-scale));
+    transform-origin: top left;
+  }
+}
 .browser-tabs .session-file-tab-select { padding-inline: 8px; }
 .session-panel-identity:has(.browser-tab-host:not([hidden])) { container: browser-heading / inline-size; }
 .browser-panel-title .ui-icon { display: none; }

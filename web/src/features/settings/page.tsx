@@ -15,6 +15,7 @@ import "./settings.css";
 import { UpdateRow } from "./update-row.tsx";
 import { HtmlPreviewSettings } from "./html-preview.tsx";
 import { PreviewDomainSettings } from "./preview-domain.tsx";
+import { openPreviewShares } from "../browser/share-dialog.tsx";
 import { AgentSettingsPanel, type AgentDraft } from "./agent-settings.tsx";
 import { agentNames, SettingsNavigation, type Destination } from "./navigation.tsx";
 
@@ -155,6 +156,11 @@ export function SettingsPage(props: { actions: () => ApplicationActions }) {
           </label>
           <HtmlPreviewSettings />
           <Show when={view.page === "settings"}><PreviewDomainSettings request={props.actions().previewSettings} /></Show>
+          <Show when={https}>
+            <PreferenceRow label="Shared previews">
+              <Button class="button secondary" aria-label="Manage shared previews" onClick={() => openPreviewShares()}>Manage</Button>
+            </PreferenceRow>
+          </Show>
         </SettingsSection>
 
         <Show when={view.page === "settings"}><LauncherSettings actions={props.actions()} active={active()} /></Show>

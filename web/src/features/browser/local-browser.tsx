@@ -7,11 +7,13 @@ import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { FileToolbar } from "../machines/file-toolbar.tsx";
 import { connectPreview, type PreviewRequest } from "./preview-connection.ts";
 import { browserState } from "./session-state.ts";
+import { openPreviewShares } from "./share-dialog.tsx";
 import "./local-browser.css";
 
 export interface BrowserTabActions {
   add(): void;
   close(): void;
+  share?: () => void;
   canAdd: boolean;
   canClose: boolean;
 }
@@ -69,6 +71,7 @@ export function LocalBrowser(props: BrowserProps) {
     if (index >= 0) props.change(tabs().map(tab => tab.address()), index, props.expanded);
     props.actions({
       add: () => add(), close: () => close(active()),
+      share: active().address() ? () => openPreviewShares(props.machineId, active().address()) : undefined,
       canAdd: tabs().length < 8 && !tabs().some(tab => !tab.address()),
       canClose: tabs().length > 1 || !!active().address(),
     });

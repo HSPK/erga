@@ -19,6 +19,7 @@ import { SettingsPage } from "../features/settings/page.tsx";
 import { InboxPage } from "../features/inbox/page.tsx";
 import { ConnectionBrowser, ConnectionsPage } from "../features/connections/page.tsx";
 import { MachineBrowser, MachinesPage } from "../features/machines/page.tsx";
+import { PreviewShareDialog } from "../features/browser/share-dialog.tsx";
 import { ProjectPage } from "../features/projects/page.tsx";
 import { newSidebarIssue } from "../features/projects/session-issues.tsx";
 import { ProjectCrumb } from "../features/projects/identity.tsx";
@@ -429,6 +430,7 @@ export function App() {
       </ContextSurface>
     </main>
     <SessionDialogs actions={() => actions} />
+    <PreviewShareDialog request={body => actions.previewShares(body)} />
     <GlobalSearch actions={() => actions} issues={issues} />
     <NewSessionDialog actions={() => actions} />
     <div id="toast" class="toast" role="status" aria-live="polite" hidden={!view.signedIn || !view.toast}>{toastText()}</div>

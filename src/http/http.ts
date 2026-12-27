@@ -350,6 +350,11 @@ export function createHttpService(options: HttpOptions): Server {
       return;
     }
     const unsafe = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+    if (webAuth && options.previews && url.pathname === "/api/browser/shares" && request.method === "POST") {
+      const { sessionHash } = webAuth.authenticate(request, { requireOrigin: true });
+      const result = await options.previews.manageShares(request, sessionHash, await body(request, 4096));
+      return json(response, 200, result, redact);
+    }
     if (webAuth && options.previews && url.pathname === "/api/browser/settings" && (request.method === "GET" || request.method === "PUT")) {
       webAuth.authenticate(request, { requireOrigin: unsafe });
       if (request.method === "PUT") await options.previews.configure(request, await body(request, 1024));

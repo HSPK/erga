@@ -20,7 +20,7 @@ function responseHeaders(headers: IncomingHttpHeaders, local: URL, origin: strin
     "clear-site-data", "alt-svc", "strict-transport-security", "service-worker-allowed", "proxy-authenticate",
     "www-authenticate", "access-control-allow-origin", "access-control-allow-credentials"]) delete result[key];
   result["cache-control"] = "private, no-store";
-  result["referrer-policy"] = "no-referrer";
+  result["referrer-policy"] = "same-origin";
   if (result.location) {
     const destination = new URL(result.location, local);
     if (destination.origin !== local.origin || destination.username || destination.password) throw new Error("Outside preview");

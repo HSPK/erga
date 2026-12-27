@@ -25,6 +25,32 @@ async function expectBrowserCentered(locator) {
   expect(offset).toBeLessThan(2);
 }
 
+async function checkAddressFocus(input, hit, mobile) {
+  const measure = () => input.evaluate(el => {
+    const style = getComputedStyle(el), label = getComputedStyle(el.parentElement);
+    const scale = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).a;
+    const box = el.getBoundingClientRect(), area = el.parentElement.getBoundingClientRect();
+    return {
+      font: parseFloat(style.fontSize), visible: parseFloat(style.fontSize) * scale,
+      placeholder: parseFloat(getComputedStyle(el, "::placeholder").fontSize) * scale,
+      label: parseFloat(label.fontSize), zoom: visualViewport.scale,
+      gap: Math.max(...["left", "top", "right", "bottom"].map(side => Math.abs(box[side] - area[side]))),
+    };
+  });
+  const before = await measure();
+  await hit(input);
+  await expect(input).toBeFocused();
+  const after = await measure();
+  for (const field of [before, after]) {
+    if (mobile) expect(field.font).toBeGreaterThanOrEqual(16);
+    expect(field.visible).toBeCloseTo(field.label, 1);
+    expect(field.placeholder).toBeCloseTo(field.label, 1);
+    expect(field.gap).toBeLessThan(1);
+    expect(field.zoom).toBe(before.zoom);
+  }
+  await input.press("Escape");
+}
+
 async function withPreview(width, request, baseURL, info, run) {
   const key = info.outputPath("temporary.key");
   const cert = execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
@@ -53,11 +79,72 @@ async function withPreview(width, request, baseURL, info, run) {
     const control = async (action, data = {}) => expect((await request.post(`${CONTROL_URL}/${action}`,
       { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data })).ok()).toBe(true);
     await control("reset");
-    await run({ page, port, website, hit, control, mobile });
+    await run({ browser, page, port, website, hit, control, mobile });
   } finally {
     await browser.close(); tls.close(); website.close();
   }
 }
+
+for (const width of [1440, 390]) test(`password shares work in a separate browser without an erga account at ${width}px`, async ({ request, baseURL }, info) => {
+  await withPreview(width, request, baseURL, info, async ({ browser, page, port, hit, control, mobile }) => {
+    const href = `http://localhost:${port}/app?q=1#top`;
+    await control("events", { id: PAYMENTS, type: "assistant.message", prefix: `[Preview](${href})`, count: 1 });
+    await page.goto("https://console.example.com/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await hit(page.locator("#connect"));
+    await expandSessionProjects(page);
+    await hit(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`));
+    await hit(page.getByRole("link", { name: "Preview", exact: true }));
+    await expect(page.frameLocator(".browser-page:visible iframe").frameLocator("iframe").locator("h1")).toHaveText("/app?q=1");
+    await panelAction(page, "Share preview", hit);
+    const dialog = page.locator("#preview-share-dialog");
+    const field = dialog.getByLabel("Share password");
+    const first = await field.inputValue();
+    await hit(dialog.getByText("Generate", { exact: true }));
+    const password = await field.inputValue();
+    expect(password !== first && password.length >= 12).toBe(true);
+    await page.screenshot({ path: info.outputPath("share-preview.png"), fullPage: true, mask: [field] });
+    await hit(dialog.getByText("Create link"));
+    const link = await dialog.getByLabel("Link", { exact: true }).inputValue();
+    expect(link).toMatch(/^https:\/\/erga-preview-share-[a-f0-9]{32}\.example\.com\/app\?q=1#top$/);
+    await expect(dialog.getByText("Copy password")).toBeVisible();
+    await hit(dialog.locator("#preview-share-close"));
+    await panelAction(page, "Close tab", hit);
+    const guest = await browser.newPage({ ignoreHTTPSErrors: true, viewport: { width, height: 844 }, hasTouch: mobile, isMobile: mobile });
+    await guest.goto(link);
+    await expect(guest.getByRole("heading")).toHaveText("Shared preview");
+    await guest.screenshot({ path: info.outputPath("guest-access.png"), fullPage: true });
+    const unlock = async value => {
+      await guest.getByLabel("Share password").fill(value);
+      await hit(guest.getByRole("button", { name: "Open preview" }));
+    };
+    await unlock(password);
+    await expect(guest.locator("h1")).toHaveText("/app?q=1");
+    await expect(guest).toHaveTitle("Loaded");
+    await hit(guest.getByText("Next"));
+    await expect(guest.locator("h1")).toHaveText("/next");
+    await openSidebar(page);
+    await hit(page.locator("#workspace-menu-toggle"));
+    await hit(page.getByRole("button", { name: "Manage shared previews" }));
+    await hit(dialog.getByText(`localhost:${port}`, { exact: false }));
+    await expect(dialog.getByText("Copy password")).toHaveCount(0);
+    await hit(dialog.getByText("Change password"));
+    const replacement = crypto.randomUUID();
+    await field.fill(replacement);
+    await hit(dialog.getByText("Save password"));
+    await expect(dialog.getByText("Copy password")).toBeVisible();
+    await guest.reload();
+    await unlock(password);
+    await expect(guest.getByRole("alert")).toHaveText("Incorrect password.");
+    await unlock(replacement);
+    await expect(guest.locator("h1")).toHaveText("/next");
+    await expect(guest).toHaveTitle("Loaded");
+    await hit(dialog.getByText("Stop sharing"));
+    await expect(dialog.getByText("No shared previews")).toBeVisible();
+    await guest.goto(link);
+    await expect(guest.locator("body")).toContainText("no longer available");
+  });
+});
 
 for (const width of [1440, 390]) test(`machine browser loads local services through isolated HTTPS at ${width}px`, async ({ request, baseURL }, info) => {
   await withPreview(width, request, baseURL, info, async ({ page, port, website, hit, control, mobile }) => {
@@ -124,6 +211,7 @@ for (const width of [1440, 390]) test(`machine browser loads local services thro
       }
     }
     await expectTitleType(page.locator(".browser-page:visible .file-address-display"));
+    await checkAddressFocus(address, hit, mobile);
     await expect(site.locator("h1")).toHaveText("/app?q=1");
     await expect(loader).toHaveCount(0);
     await expect.poll(() => site.locator("title").textContent()).toBe("Loaded");
@@ -314,6 +402,7 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
       await expect(page.locator(".browser-page:visible form button:visible")).toHaveCount(0);
       if (id === 1) {
         await page.screenshot({ path: info.outputPath("empty-issue-browser.png"), fullPage: true });
+        await checkAddressFocus(input, hit, width === 390);
         await hit(header.getByRole("button", { name: "Panel actions" }));
         await expect(page.getByRole("menuitem", { name: "New browser tab" })).toHaveCount(0);
         await expect(page.getByRole("menuitem", { name: "Restore session window" })).toBeVisible();

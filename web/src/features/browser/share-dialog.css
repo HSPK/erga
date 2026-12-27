@@ -1,0 +1,6 @@
+.preview-share-form { grid-template-columns: minmax(0, 1fr); }
+.preview-share-form .share-target { font-size: var(--text-list); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.share-field { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.share-field input { flex: 1; }
+.share-field .button { flex: none; }
+.preview-share-form .dialog-actions { flex-wrap: wrap; }

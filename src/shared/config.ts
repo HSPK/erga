@@ -168,7 +168,7 @@ async function updateExtensionSettings(patch: Partial<Omit<ExtensionSettings, "v
   await writeSettings(home, "extension-settings", { ...settings, ...patch });
 }
 
-export async function writeSettings(home: string, name: "extension-settings" | "browser-preview", settings: object) {
+export async function writeSettings(home: string, name: "extension-settings" | "browser-preview" | "preview-shares", settings: object) {
   const path = join(home, `${name}.json`);
   const temporary = join(home, `.${name}-${randomUUID()}.tmp`);
   try {

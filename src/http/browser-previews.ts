@@ -9,11 +9,12 @@ import type { WebAuth } from "./web-auth.js";
 import { previewFailure, proxyPreview } from "./preview-proxy.js";
 import { previewSurface } from "./preview-surface.js";
 import type { PreviewSettings } from "./preview-settings.js";
+import type { PreviewShares } from "./preview-shares.js";
 
-interface Grant {
-  target: PreviewTarget; daemon: WebSocket; session: string; consoleOrigin: string; ticket: string; cookie: string;
-  expires: number; channels: Map<string, () => void>;
-}
+type Grant = {
+  target: PreviewTarget; daemon: WebSocket; channels: Map<string, () => void>;
+} & ({ session: string; consoleOrigin: string; ticket: string; cookie: string; expires: number }
+  | { shareId: string; revision: string });
 const secret = () => randomBytes(32).toString("hex");
 const idle = 30 * 60_000;
 const cookieName = "__Host-erga-preview";
@@ -24,7 +25,7 @@ export class BrowserPreviews {
   private readonly pending = new Map<string, (socket: WebSocket) => void>();
   private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
   private readonly sweep: NodeJS.Timeout;
-  constructor(readonly config: PreviewSettings, private readonly auth: WebAuth,
+  constructor(readonly config: PreviewSettings, private readonly shares: PreviewShares, private readonly auth: WebAuth,
     private readonly owner: (id: string) => WebSocket | undefined, private readonly token: string) {
     this.sweep = setInterval(() => {
       for (const [host, grant] of this.grants) if (!this.valid(grant)) this.remove(host);
@@ -41,8 +42,19 @@ export class BrowserPreviews {
     await this.config.save(request.headers.origin, input);
     const current = this.config.resolve(request.headers.host);
     if (previous.domain !== current.domain || previous.automatic !== current.automatic) {
+      this.shares.resetVisitors();
       for (const host of this.grants.keys()) this.remove(host);
     }
+  }
+  async manageShares(request: IncomingMessage, sessionHash: string, input: unknown) {
+    const result = await this.shares.manage(request, input, target => {
+      const daemon = this.owner(target.machineId);
+      return !!daemon && daemon.readyState === WebSocket.OPEN && this.capable.has(daemon);
+    }, () => this.auth.active(sessionHash));
+    for (const [host, grant] of this.grants) {
+      if ("shareId" in grant && !this.valid(grant)) this.remove(host);
+    }
+    return result;
   }
   issue(request: IncomingMessage, sessionHash: string, input: unknown) {
     const consoleOrigin = request.headers.origin;
@@ -50,7 +62,8 @@ export class BrowserPreviews {
     const { domain } = this.config.resolve(request.headers.host);
     if (!domain) throw new HttpError(409, "Set the preview domain in Settings → General.");
     if (typeof input === "object" && input && "close" in input && typeof input.close === "string") {
-      if (this.grants.get(input.close)?.session === sessionHash) this.remove(input.close);
+      const grant = this.grants.get(input.close);
+      if (grant && "session" in grant && grant.session === sessionHash) this.remove(input.close);
       return { closed: true };
     }
     const parsed = previewTarget.safeParse(input);
@@ -58,7 +71,7 @@ export class BrowserPreviews {
     const daemon = this.owner(parsed.data.machineId);
     if (!daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine is offline.");
     if (!this.capable.has(daemon)) throw new HttpError(409, "Update the daemon and enable its workspace over HTTPS or loopback.");
-    if (this.grants.size >= 32) throw new HttpError(429, "Close another preview and try again.");
+    if ([...this.grants.values()].filter(grant => "session" in grant).length >= 32) throw new HttpError(429, "Close another preview and try again.");
     const host = `erga-preview-${randomBytes(12).toString("hex")}.${domain}`;
     const ticket = secret();
     this.grants.set(host, { daemon, target: parsed.data, session: sessionHash, consoleOrigin, ticket, cookie: secret(),
@@ -67,8 +80,9 @@ export class BrowserPreviews {
   }
   private valid(grant: Grant) {
     try {
-      return grant.expires > Date.now() && grant.daemon === this.owner(grant.target.machineId)
-        && grant.daemon.readyState === WebSocket.OPEN && this.auth.active(grant.session);
+      if (grant.daemon !== this.owner(grant.target.machineId) || grant.daemon.readyState !== WebSocket.OPEN) return false;
+      return "shareId" in grant ? this.shares.current(grant.shareId, grant.revision)
+        : grant.expires > Date.now() && this.auth.active(grant.session);
     } catch { return false; }
   }
   private remove(host: string) {
@@ -77,7 +91,7 @@ export class BrowserPreviews {
     if (grant) for (const cancel of grant.channels.values()) cancel();
   }
   invalidate(owner: WebSocket | string) {
-    for (const [host, grant] of this.grants) if (grant.daemon === owner || grant.session === owner) this.remove(host);
+    for (const [host, grant] of this.grants) if (grant.daemon === owner || "session" in grant && grant.session === owner) this.remove(host);
   }
   close() {
     clearInterval(this.sweep);
@@ -98,11 +112,25 @@ export class BrowserPreviews {
   }
   async handle(request: IncomingMessage, output: ServerResponse | Duplex, head?: Buffer) {
     const host = request.headers.host?.toLowerCase() ?? "";
-    const origin = `https://${host}`, grant = this.grants.get(host);
+    const origin = `https://${host}`;
     const deny = () => previewFailure(output, 403, "Preview unavailable or expired. Reopen it in erga.");
-    if (!grant || !this.valid(grant) || !request.url?.startsWith("/") || request.url.startsWith("//") ||
+    if (!request.url?.startsWith("/") || request.url.startsWith("//") ||
       request.url.includes("\\") || request.headers["service-worker"]) return deny();
-    if ("writeHead" in output && grant.ticket) {
+    if (host.startsWith("erga-preview-share-")) {
+      const share = await this.shares.access(request, output, host);
+      if (!share) return;
+      if (!this.shares.current(share.id, share.revision)) return deny();
+      const daemon = this.owner(share.target.machineId);
+      if (!daemon || daemon.readyState !== WebSocket.OPEN || !this.capable.has(daemon)) {
+        return previewFailure(output, 503, "The shared machine is offline. Try again later.");
+      }
+      if (!this.grants.has(host)) this.grants.set(host, {
+        daemon, target: share.target, shareId: share.id, revision: share.revision, channels: new Map(),
+      });
+    }
+    const grant = this.grants.get(host);
+    if (!grant || !this.valid(grant)) return deny();
+    if ("session" in grant && "writeHead" in output && grant.ticket) {
       if (request.method === "GET" && request.url === "/.erga/start") return previewSurface(output, grant.consoleOrigin);
       if (request.method !== "POST" || request.url !== "/.erga/authorize" || request.headers.origin !== origin) return deny();
       let ticket = "";
@@ -118,12 +146,12 @@ export class BrowserPreviews {
       output.end();
       return;
     }
-    if (grant.ticket || !request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${grant.cookie}`) ||
+    if (("session" in grant && (grant.ticket || !request.headers.cookie?.split(/;\s*/).includes(`${cookieName}=${grant.cookie}`))) ||
       (request.headers.origin !== undefined && request.headers.origin !== origin) ||
       (request.headers["sec-fetch-site"] && !["same-origin", "none"].includes(request.headers["sec-fetch-site"])) ||
       (head && (request.headers.upgrade?.toLowerCase() !== "websocket" || request.headers.origin !== origin)) ||
       !["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(request.method ?? "")) return deny();
-    grant.expires = Date.now() + idle;
+    if ("session" in grant) grant.expires = Date.now() + idle;
     if ("writeHead" in output && request.url === "/.erga/check") {
       output.writeHead(204, { "cache-control": "no-store" }); output.end(); return;
     }

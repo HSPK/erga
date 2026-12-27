@@ -16,6 +16,7 @@ import { MachineOverview, OpenTerminals } from "./overview.tsx";
 import { MachineFiles } from "./files.tsx";
 import { MachineTerminal } from "./terminal.tsx";
 import { MachineBrowserPage } from "../browser/local-browser.tsx";
+import { openPreviewShares } from "../browser/share-dialog.tsx";
 import { SessionLaunchSettingsPanel } from "../sessions/launch-settings.tsx";
 import { BoundedCache, estimatedBytes } from "../timeline/state.ts";
 import { machineError, machineTabLabel, type MachineActions, type MachineSettings, type MachineTab } from "./types.ts";
@@ -237,6 +238,11 @@ export function MachinesPage(props: { actions: MachineActions }) {
             }</For>
           </div>
           <div class="machine-tab-actions">
+            <Show when={addresses().get(currentTab())}>{href =>
+              <Button class="button icon-button" aria-label="Share preview" onClick={() => openPreviewShares(selected()!, href())}>
+                <Icon name="link" />
+              </Button>
+            }</Show>
             <DropdownMenu modal={false} placement="bottom-end" open={newTabOpen()} onOpenChange={setNewTabOpen}>
               <DropdownMenu.Trigger class="button icon-button" aria-label="New tab" disabled={!machine()?.connected || !details()}><Icon name="plus" /></DropdownMenu.Trigger>
               <DropdownMenu.Portal><DropdownMenu.Content ref={stabilizeMenuPointer} class="context-menu machine-new-tab-menu">
