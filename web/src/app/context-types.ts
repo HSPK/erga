@@ -2,7 +2,7 @@ interface ContextBase { epoch: number; selection?: () => string }
 export type ContextTarget = ContextBase & (
   | { kind: "group"; name: import("./state.ts").SidebarGroup }
   | { kind: "sidebar-issue"; canMoveUp: boolean; canMoveDown: boolean; move(direction: -1 | 1): void }
-  | { kind: "session"; id: string; generation: string; cwd: string; machineId?: string; inProject?: boolean; starred?: boolean; canMoveUp?: boolean; canMoveDown?: boolean; unread?: boolean; restart?: boolean; close?: boolean; fork?: boolean; teams?: boolean; teamsConnected?: boolean }
+  | { kind: "session"; id: string; generation: string; cwd: string; machineId?: string; inProject?: boolean; starred?: boolean; canMoveUp?: boolean; canMoveDown?: boolean; unread?: boolean; restart?: boolean; close?: boolean; fork?: boolean; switchUser?: boolean; teams?: boolean; teamsConnected?: boolean }
   | { kind: "project"; cwd: string; machineId: string; canMoveUp?: boolean; canMoveDown?: boolean }
   | { kind: "machine"; machineId: string }
   | { kind: "message"; text: string; id?: string; pin?: import("../features/timeline/message-pins.ts").MessagePin;
@@ -12,4 +12,4 @@ export type ContextTarget = ContextBase & (
 export type ContextAction = "search-group" | "filter-machines" | "reload-connections" | "create-issue" | "issue-move-up" | "issue-move-down" | "copy-link" | "pin-message" | "unpin-message" |
   { folderColor: import("../../../src/protocol/project-colors.ts").FolderColor } | `copy-formula-${import("../features/timeline/math-syntax.ts").FormulaFormat}` | "edit-message" | "withdraw-message" | "copy-message" | "copy-tool" | "copy-code" | "copy-selection" |
   "copy-id" | "copy-path" | "rename" | "tags" | "open" | "info" | "files" | "star" | "unstar" | "notify" | "mute" | "notify-agent" |
-  "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "teams" | "session-move-up" | "session-move-down" | "project-alias" | "project-move-up" | "project-move-down" | "machine-alias";
+  "tool-details" | "mark-read" | "mark-unread" | "restart" | "close" | "fork" | "switch-user" | "teams" | "session-move-up" | "session-move-down" | "project-alias" | "project-move-up" | "project-move-down" | "machine-alias";

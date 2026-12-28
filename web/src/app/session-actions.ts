@@ -17,6 +17,7 @@ import { shouldFocusMenuInput } from "../shared/menu-pointer.ts";
 import { SessionRestart } from "../features/sessions/restart.ts";
 import { setNotifications } from "../features/sessions/notifications.ts";
 import { SessionCreations } from "../features/sessions/creating.ts";
+import { SessionUserSwitch } from "../features/sessions/user-switch.tsx";
 import { TeamsConnection } from "../features/sessions/teams.tsx";
 import { openForkDialog } from "../features/sessions/create.tsx";
 import { modelCatalogView } from "../features/composer/model-catalog.ts";
@@ -68,6 +69,7 @@ interface SessionActionsContext {
   openSessionFiles: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
   syncLifecycle: () => void;
+  invalidateAccount: (target: SessionTarget) => void;
   restartChanged: () => void;
   submitModel: (text: string, target: SessionTarget) => Promise<void>;
   updateCommand: (record: PendingCommand, status: PendingCommand["status"], result?: Partial<CommandResult>) => void;
@@ -98,6 +100,12 @@ export function createSessionActions(context: SessionActionsContext) {
   const sessionRestart = new SessionRestart({ state, request, notify, disconnect, updateCommand: context.updateCommand,
     refresh: context.syncLifecycle, renderSessions, restartChanged: context.restartChanged, closeSelection });
   const teamsConnection = new TeamsConnection({ state, request, disconnect, notify });
+  const sessionUserSwitch = new SessionUserSwitch({ state, request, disconnect, updateCommand: context.updateCommand,
+    refresh(target) {
+      if (target) context.invalidateAccount(target);
+      context.syncLifecycle();
+    },
+  });
   const messageControls = new MessageControls({ ...context, editSubmission });
   render.setMessageControls(messageControls);
   let annotationEdit: AnnotationEdit | null = null;
@@ -313,6 +321,7 @@ export function createSessionActions(context: SessionActionsContext) {
         return { ...base, kind: "session", id: session.id, generation: session.generation,
           cwd: session.cwd, machineId: session.machineId, inProject: Boolean(card?.closest("#project-page")), starred, canMoveUp, canMoveDown,
           unread: session.unread, restart: sessionRestart.available(session), close: sessionRestart.available(session, "exit"),
+          switchUser: sessionUserSwitch.available(session),
           fork: state.authenticated && state.online && session.connected && session.adapter === "extension",
           teams: teamsConnection.available(session), teamsConnected: teamsConnection.isTarget(session) };
       }
@@ -420,6 +429,7 @@ export function createSessionActions(context: SessionActionsContext) {
       else selectSession(context.id);
     }
     else if (action === "info" && context.kind === "session") openInspector(context.id);
+    else if (action === "switch-user" && context.kind === "session") sessionUserSwitch.open(context);
     else if (action === "restart" && context.kind === "session") void sessionRestart.restart(context);
     else if (action === "close" && context.kind === "session") void sessionRestart.close(context);
     else if (action === "fork" && context.kind === "session") {
@@ -453,5 +463,5 @@ export function createSessionActions(context: SessionActionsContext) {
     openContextMenu(anchor, { x: button.right, y: header?.bottom ?? button.bottom });
   }
 
-  return { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
+  return { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead };
 }

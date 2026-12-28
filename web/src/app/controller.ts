@@ -202,19 +202,19 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { updateCommand, refreshCommands, dismissCommand, retryCommand, sendCommand, sendFirst, submitModel, modelWaitMessage } = createCommands({
     timeline, state, ui, input, images, layout, request, safe, notice, notify, confirmedTarget,
     controls, storeDraft, renderDraftIndicator, requestSync, disconnect, refreshBinding,
-    onCommand: (record, result) => sessionRestart.command(record, result),
+    onCommand: (record, result) => { sessionUserSwitch.command(record, result); sessionRestart.command(record, result); },
   });
   const inspector = createInspectorController({
     state, ui, layout, safe, machineLabel, setSidebar, notice, notify, copy: render.copy,
   });
   const machineRequest = createMachineRequest(request, disconnect);
-  const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
+  const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     setMessagePinned: messagePins.setPinned,
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
     rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     selectEmbedded: (id, restored) => selectSession(id, restored, true),
     refreshEmbedded: () => { input.close(); layout.close(); renderTarget(); },
-    syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0),
+    syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0), invalidateAccount: target => sessionTools.invalidateAccount(target),
     restartChanged: () => { rebuildInventory(); renderSessions(); renderTarget(); },
     openSessionFiles: id => { selectSession(id); sessionTools.setPanel("files"); },
     closeSidebar: () => { setView("sidebarPreview", false); setSidebar(false); }, persist: () => pageState?.schedule(),
@@ -627,6 +627,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
           pageState?.restore();
         }
         sessionRestart.reconcile();
+        sessionUserSwitch.syncSessions();
       }
       state.online = true;
       if (refreshInventory) historyReader.request(0, state.authenticating);
@@ -747,7 +748,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     ui["event-announcement"].textContent = "";
     ui["machine-search"].value = "";
     setView("signedIn", false);
-    for (const id of ["inspector-dialog", "annotation-dialog", "session-close-dialog", "teams-dialog"]) closeDialog(id);
+    for (const id of ["inspector-dialog", "annotation-dialog", "session-close-dialog", "teams-dialog", "user-switch-dialog"]) closeDialog(id);
     resetView();
     state.status = "all"; state.starredOnly = false; state.sessionAge = "all"; state.sessionSort = "manual";
     ui["session-search"].value = "";
@@ -794,6 +795,6 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     machineModelSource: id => { view.inventoryRevision; return machineModelSource(state, id); },
     machineModels: (source, cached, signal) => machineModels(request, source, cached, signal),
     ...createGlobalSearchActions({ state, timeline, request }),
-    messageControls, teamsConnection, issueAgent, sessionCreations, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
+    messageControls, teamsConnection, issueAgent, sessionCreations, sessionUserSwitch, beginTitleEdit, saveAnnotations, reloadAnnotations, copy: render.copy, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, copyInspectorField: inspector.copyField,
     respondToInteraction: (item, response) => interactions.respond(item, response), refreshInteractions: () => interactions.refresh() };
 }

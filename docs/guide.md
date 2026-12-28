@@ -576,10 +576,14 @@ When a leading slash could be a command, type `\/` in the composer or CLI:
 `erga session send <session> '\/my folder/file'` sends `/my folder/file`.
 Unescaped commands such as `/model /tmp/file` never fall back to prompts.
 
-Use **Settings → GitHub Copilot** to manage sign-in on a machine. **Info → User**
-shows the identity reported by an existing session, which may differ from the
-machine's current account. Settings does not send commands to running sessions
-or change your erga sign-in or Teams connection.
+In a supported Copilot session, open **Session actions → Switch user** or
+right-click its sidebar row and choose **Switch user**. Select a signed-in
+account and confirm. **Info → User** shows the identity reported by that session.
+
+Use **Settings → GitHub Copilot** to manage sign-in on a machine. Its current
+account may differ from a running session's user. Settings does not send
+commands to running sessions. Neither action changes your erga sign-in or
+Teams connection.
 
 </details>
 
