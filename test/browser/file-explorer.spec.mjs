@@ -3,7 +3,7 @@ import { utils, write } from "@e965/xlsx";
 import { strToU8, zipSync } from "fflate";
 import { packTar } from "modern-tar";
 import SevenZip from "7z-wasm";
-import { expandSessionProjects } from "./fixtures.mjs";
+import { expandSessionProjects, setPageHidden } from "./fixtures.mjs";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
@@ -597,6 +597,11 @@ for (const width of [1440, 390]) test(`video preview plays and seeks inside the 
   expect(await player.evaluate(video => [video.controls, video.playsInline, video.paused])).toEqual([true, true, true]);
   await player.evaluate(async video => { video.muted = true; video.currentTime = 1.5; await video.play(); });
   await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(1.6);
+  await setPageHidden(page, true);
+  await expect(player).toHaveJSProperty("paused", true);
+  const position = await player.evaluate(video => video.currentTime);
+  await setPageHidden(page, false);
+  await expect(player).toHaveJSProperty("currentTime", position);
   if (width === 1440) {
     const url = await player.evaluate(video => video.currentSrc);
     const clip = await readFile(new URL("./fixtures/preview.webm", import.meta.url));
@@ -765,7 +770,14 @@ test("automatic file refresh preserves source selection and scrolling and pauses
   await scroller.evaluate(element => { element.scrollTop = 500; });
   const top = await scroller.evaluate(element => element.scrollTop);
   await page.clock.fastForward(3100);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.clock.fastForward(100);
+  await setPageHidden(page, true);
+  await page.clock.fastForward(61100);
+  await setPageHidden(page, false);
+  await page.clock.fastForward(100);
   expect(checks).toBe(0);
+  expect(reads).toBe(1);
   await page.clock.fastForward(12100);
   await expect.poll(() => checks).toBe(1);
   expect(reads).toBe(1);

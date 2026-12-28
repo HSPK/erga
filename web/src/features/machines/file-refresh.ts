@@ -1,12 +1,16 @@
 // All visible file surfaces share one clock. A quiet resource backs off independently.
 export const fileRefreshInterval = 15_000;
 interface Watch {
-  due: number; backoff: number; last: number; pending: boolean;
+  due: number; backoff: number; pending: boolean;
   interval(): number;
   read(): Promise<boolean | void | undefined>;
 }
 const watches = new Set<Watch>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let hiddenAt: number | undefined;
+
+// Count only foreground time, including for reads that finish while hidden.
+function now() { return hiddenAt ?? Date.now(); }
 
 function schedule() {
   clearTimeout(timer);
@@ -19,35 +23,35 @@ function tick() {
   if (!document.hidden) for (const watch of watches) {
     if (watch.pending || watch.due > Date.now()) continue;
     watch.pending = true;
-    watch.last = Date.now();
     void watch.read().then(changed => {
       watch.backoff = changed ? 1 : Math.min(4, watch.backoff * 2);
     }).finally(() => {
-      watch.pending = false; watch.due = Date.now() + watch.interval() * watch.backoff;
+      watch.pending = false; watch.due = now() + watch.interval() * watch.backoff;
       schedule();
     });
   }
   schedule();
 }
-function wake() {
-  if (!document.hidden) for (const watch of watches) {
-    if (!watch.pending && Date.now() - watch.last >= 2000) watch.due = Date.now();
+function visibilityChanged() {
+  if (document.hidden) hiddenAt ??= Date.now();
+  else if (hiddenAt !== undefined) {
+    const elapsed = Date.now() - hiddenAt;
+    for (const watch of watches) watch.due += elapsed;
+    hiddenAt = undefined;
   }
   schedule();
 }
 export function watchFileResource(read: Watch["read"], immediate = false, interval = () => fileRefreshInterval) {
-  const now = Date.now();
-  const watch = { read, interval, due: now + (immediate ? 0 : interval()), backoff: 1, last: now, pending: false };
   if (!watches.size) {
-    window.addEventListener("focus", wake);
-    document.addEventListener("visibilitychange", wake);
+    hiddenAt = document.hidden ? Date.now() : undefined;
+    document.addEventListener("visibilitychange", visibilityChanged);
   }
+  const watch = { read, interval, due: now() + (immediate ? 0 : interval()), backoff: 1, pending: false };
   watches.add(watch); schedule();
   return () => {
     watches.delete(watch);
     if (!watches.size) {
-      window.removeEventListener("focus", wake);
-      document.removeEventListener("visibilitychange", wake);
+      document.removeEventListener("visibilitychange", visibilityChanged);
     }
     schedule();
   };

@@ -11,8 +11,11 @@ export function FileMedia(props: { url: string; active: boolean; audio: boolean;
   const [problem, setProblem] = createSignal("");
   const failed = () => setProblem(player.error?.code === 2 ? "Media transfer interrupted." :
     `This ${type} could not be played. Its format or codec may not be supported by this browser.`);
-  createEffect(() => { if (!props.active) player.pause(); });
+  const pauseHidden = () => { if (document.hidden) player.pause(); };
+  document.addEventListener("visibilitychange", pauseHidden);
+  createEffect(() => { if (!props.active || document.hidden) player.pause(); });
   onCleanup(() => {
+    document.removeEventListener("visibilitychange", pauseHidden);
     player.pause();
     player.removeAttribute("src");
     player.load();

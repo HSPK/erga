@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
+import { expandSessionProjects, setPageHidden, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, OTHER_MACHINE } from "./fixtures.mjs";
 import { openMachine } from "./panels.mjs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -183,6 +183,13 @@ for (const phone of [false, true]) test.describe(`interactive HTML on ${phone ? 
     await expect.poll(() => report.locator("#local-image").evaluate(image => image.naturalWidth)).toBe(12);
     await click(report.locator("#increment"));
     await expect(report.locator("#count")).toHaveText("1");
+    const original = await frame.elementHandle();
+    await setPageHidden(page, true);
+    await setPageHidden(page, false);
+    await page.evaluate(async () => { await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame); });
+    await expect(page.locator("#connection-status")).toHaveClass(/connected/);
+    expect(await original.evaluate(el => el.isConnected)).toBe(true);
+    await expect(report.locator("#count")).toHaveText("1");
     await page.screenshot({ path: info.outputPath("interactive-preview.png"), fullPage: true });
     await report.locator("body").evaluate(body => {
       const script = document.createElement("script"), css = document.createElement("link");
@@ -362,6 +369,8 @@ test("sending leaves Session Files untouched and a resumed diff stays visible un
     await expect(row).toBeVisible();
     command.resolve();
     await expect(composer).toHaveAttribute("aria-busy", "false");
+    await setPageHidden(page, true);
+    await setPageHidden(page, false);
     await page.clock.runFor(100);
     expect(reads).toEqual([]);
 

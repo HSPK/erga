@@ -21,11 +21,13 @@ const port = (server: Server) => {
 
 const client = (url: string) =>
   (host: string, path: string, headers: Record<string, string> = {}, body?: string, method = body === undefined ? "GET" : "POST") =>
-    new Promise<{ status: number; text: string; cookie?: string | undefined; location?: string | undefined }>((resolve, reject) => {
+    new Promise<{ status: number; text: string; cookies: string[]; cookie?: string | undefined;
+      location?: string | undefined; challenge?: string | undefined }>((resolve, reject) => {
       const req = request(url + path, { method, headers: { ...headers, host } }, res => {
         let text = "";
         res.on("data", chunk => text += chunk);
-        res.on("end", () => resolve({ status: res.statusCode!, text, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0], location: res.headers.location }));
+        res.on("end", () => resolve({ status: res.statusCode!, text, cookies: res.headers["set-cookie"] ?? [],
+          cookie: res.headers["set-cookie"]?.[0]?.split(";")[0], location: res.headers.location, challenge: res.headers["www-authenticate"] }));
       });
       req.on("error", reject);
       req.end(body);
@@ -77,7 +79,7 @@ test("isolated preview streams the owning daemon's HTTP and WebSocket service un
     if (req.url === "/redirect") { res.writeHead(302, { location: `http://${req.headers.host}/app` }); res.end(); return; }
     let length = 0;
     for await (const chunk of req) length += chunk.length;
-    res.writeHead(200, { "set-cookie": "private=1", "content-type": "application/json" });
+    res.writeHead(200, { "set-cookie": "private=1", "www-authenticate": "Basic", "content-type": "application/json" });
     res.end(JSON.stringify({ path: req.url, cookie: req.headers.cookie, auth: req.headers.authorization, length, host: req.headers.host }));
   });
   const echo = new WebSocketServer({ server: local });
@@ -119,10 +121,11 @@ test("isolated preview streams the owning daemon's HTTP and WebSocket service un
   assert.equal(opened.status, 204);
   assert.ok(opened.cookie);
   assert.equal((await activate()).status, 403);
-  const headers = { origin: site, cookie: opened.cookie, authorization: "not-for-upstream" };
+  const headers = { origin: site, cookie: `${opened.cookie}; app=unrelated`, authorization: "Bearer private-fixture" };
   const result = await call(grant.host, "/api/test?q=2", headers, "a".repeat(300000));
   assert.equal(result.status, 200, result.text);
   assert.equal(result.cookie, undefined);
+  assert.equal(result.challenge, undefined);
   assert.deepEqual(JSON.parse(result.text), { path: "/api/test?q=2", length: 300000, host: `localhost:${port(local)}` });
   assert.equal((await call(grant.host, "/redirect", headers)).location, site + "/app");
   const unavailable = await listenThenClose();
@@ -164,12 +167,29 @@ test("password shares persist independently, protect interactive traffic and rev
   let hits = 0;
   const website = createServer(async (req, res) => {
     hits++;
+    if (req.url === "/login") {
+      res.writeHead(303, { location: "/profile", "set-cookie": [
+        "sid=abc==; Domain=localhost; Path=/; HttpOnly; SameSite=Lax",
+        "xsrf=def; Path=/; Secure; Expires=Wed, 15 Apr 2037 12:00:00 GMT; DOMAIN = .example.co.uk",
+        "__Host-erga-shared=wrong; Path=/; Secure", "__Host-erga-preview=wrong", "abr_session=wrong", "CF_Authorization=wrong",
+      ] });
+      res.end();
+      return;
+    }
+    if (req.url === "/challenge") {
+      res.writeHead(401, { "www-authenticate": 'Basic realm="example"' });
+      res.end();
+      return;
+    }
     let data = "";
     for await (const chunk of req) data += chunk;
-    res.end(JSON.stringify({ data, url: req.url, cookie: req.headers.cookie, auth: req.headers.authorization }));
+    res.end(JSON.stringify({ data, url: req.url, cookie: req.headers.cookie, auth: req.headers.authorization, csrf: req.headers["x-xsrf-token"] }));
   });
   const echo = new WebSocketServer({ server: website });
-  echo.on("connection", socket => socket.on("message", message => socket.send(message)));
+  echo.on("headers", headers => headers.push("Set-Cookie: ws=ready; Domain=localhost; HttpOnly"));
+  echo.on("connection", (socket, req) => socket.on("message", message => socket.send(JSON.stringify({
+    message: String(message), cookie: req.headers.cookie, auth: req.headers.authorization,
+  }))));
   website.listen(0, host);
   await once(website, "listening");
   let server = await startServer({ home, host, port: 0, token });
@@ -220,12 +240,32 @@ test("password shares persist independently, protect interactive traffic and rev
   assert.equal((await call(app, route, { ...guest, origin }, JSON.stringify({ operation: "list" }))).status, 401);
   assert.equal((await call(site.host, "/update", { ...guest, origin: "https://outside.example" }, "no")).status, 403);
   await call(app, "/api/auth/logout", owner, "");
-  const updated = await call(site.host, "/update", { ...guest, authorization: "not-for-upstream" }, "interactive");
+  const updated = await call(site.host, "/update", { ...guest, authorization: `Bearer ${token}` }, "interactive");
   assert.deepEqual(JSON.parse(updated.text), { data: "interactive", url: "/update" });
-  const socket = new WebSocket(url.replace("http:", "ws:") + "/events", { headers: { ...guest, host: site.host } });
+  const loginPage = await call(site.host, "/login", guest, "login");
+  assert.equal(loginPage.location, site.origin + "/profile");
+  assert.deepEqual(loginPage.cookies, [
+    "sid=abc==; Path=/; HttpOnly; SameSite=Lax; Secure",
+    "xsrf=def; Path=/; Secure; Expires=Wed, 15 Apr 2037 12:00:00 GMT",
+  ]);
+  assert.equal((await call(site.host, "/challenge", guest)).challenge, 'Basic realm="example"');
+  const session = { origin: site.origin, cookie: `${guest.cookie}; parent=unrelated; sid=abc==; xsrf=def; ${owner.cookie}`,
+    authorization: "Bearer application-fixture", "x-xsrf-token": "def" };
+  const profile = await call(site.host, "/profile", session);
+  assert.deepEqual(JSON.parse(profile.text), { data: "", url: "/profile", cookie: "sid=abc==; xsrf=def",
+    auth: session.authorization, csrf: "def" });
+  const other = await unlock(password);
+  assert.ok(other.cookie);
+  const separate = await call(site.host, "/profile", { origin: site.origin, cookie: `${other.cookie}; sid=abc==` });
+  assert.deepEqual(JSON.parse(separate.text), { data: "", url: "/profile" });
+  const socket = new WebSocket(url.replace("http:", "ws:") + "/events", { headers: { ...session, host: site.host } });
+  const upgraded = once(socket, "upgrade");
   await once(socket, "open");
+  assert.deepEqual((await upgraded)[0].headers["set-cookie"], ["ws=ready; HttpOnly; Secure"]);
   socket.send("hello");
-  assert.equal(String((await once(socket, "message"))[0]), "hello");
+  assert.deepEqual(JSON.parse(String((await once(socket, "message"))[0])), {
+    message: "hello", cookie: "sid=abc==; xsrf=def", auth: session.authorization,
+  });
   owner = await login();
   const closed = once(socket, "close");
   const change = await manage({ operation: "change", id: share.id, revision: share.revision, password: replacement });

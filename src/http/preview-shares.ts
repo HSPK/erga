@@ -10,6 +10,7 @@ import { HttpError } from "../shared/service.js";
 import { previewFailure } from "./preview-proxy.js";
 import type { PreviewSettings } from "./preview-settings.js";
 import { shareLogin } from "./preview-share-page.js";
+import { PreviewAppCookies } from "./preview-app-auth.js";
 
 const record = previewShare.omit({ url: true }).extend({
   consoleHost: z.string().min(1).max(260), salt: z.string().regex(/^[a-f0-9]{32}$/), digest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -28,7 +29,7 @@ function derive(password: string, salt: string) {
 
 export class PreviewShares {
   private records: RecordData[] = [];
-  private readonly visitors = new Map<string, Set<string>>();
+  private readonly visitors = new Map<string, Map<string, PreviewAppCookies>>();
   private readonly attempts = new Map<string, { since: number; count: number }>();
   private verifying = 0;
   private saving = false;
@@ -110,7 +111,8 @@ export class PreviewShares {
     if (!entry) { previewFailure(output, 404, "This share is no longer available."); return; }
     const visitor = request.headers.cookie?.split(/;\s*/).find(field => field.startsWith(`${cookie}=`))?.slice(cookie.length + 1);
     if (request.url !== "/.erga/unlock") {
-      if (visitor && this.visitors.get(entry.id)?.has(visitor)) return entry;
+      const cookies = visitor && this.visitors.get(entry.id)?.get(visitor);
+      if (cookies) return { id: entry.id, revision: entry.revision, target: entry.target, cookies };
       if ("writeHead" in output && request.method === "GET") shareLogin(output);
       else previewFailure(output, 401, "Share password required.");
       return;
@@ -148,9 +150,9 @@ export class PreviewShares {
     }
     bucket.count--;
     const key = randomBytes(32).toString("hex");
-    const sessions = this.visitors.get(entry.id) ?? new Set<string>();
-    if (sessions.size >= 64) sessions.delete(sessions.values().next().value!);
-    sessions.add(key);
+    const sessions = this.visitors.get(entry.id) ?? new Map<string, PreviewAppCookies>();
+    if (sessions.size >= 64) sessions.delete(sessions.keys().next().value!);
+    sessions.set(key, new PreviewAppCookies());
     this.visitors.set(entry.id, sessions);
     output.writeHead(303, { "cache-control": "no-store", location: origin + path,
       "set-cookie": `${cookie}=${key}; Path=/; HttpOnly; Secure; SameSite=Strict` });

@@ -9,6 +9,19 @@ export const PAYMENTS = `${MACHINE}:extension:payments`;
 export const DOCS = `${MACHINE}:extension:docs`;
 export const SAVED_SESSION = "33333333-3333-4333-8333-333333333333";
 export const REVIEW = `${OTHER_MACHINE}:herdr:review`;
+export async function setPageHidden(page, hidden) {
+  await page.evaluate(hidden => {
+    if (hidden) {
+      Object.defineProperty(document, "hidden", { configurable: true, value: true });
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    } else {
+      delete document.hidden;
+      delete document.visibilityState;
+    }
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (!hidden) window.dispatchEvent(new Event("focus"));
+  }, hidden);
+}
 export async function serverReadMarker(page, id) {
   const response = await page.request.get("/api/sessions");
   if (!response.ok()) throw new Error(`Read marker lookup failed: HTTP ${response.status()}`);

@@ -1,6 +1,6 @@
 import { isNativeAdapter, sourceLabels, sessionStatus, sessionIndicator, SessionInventory, filterMachines, currentModelName, SESSION_PAGE_SIZE } from "../domain/model.ts";
 import { createRenderer } from "../features/timeline/renderer.tsx";
-import { view, setView, resetView, updateRows, closeDialog, dialogOpen, notice, isConversationPage } from "./state.ts";
+import { view, setView, resetView, updateRows, closeDialog, dialogOpen, notice, isConversationPage, sessionReadiness } from "./state.ts";
 import { BrowserConnection, type SyncChange } from "../shared/connection.ts";
 import { getNetworkConstraintReason, isNetworkConstrained } from "../shared/network-profile.ts";
 import { TimelineController } from "../features/timeline/controller.ts";
@@ -413,8 +413,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
       timeline.sourceUnavailable && !timeline.sourceMissing);
     const activityChanged = view.controls.running !== running;
     const uuidAvailable = supportsSecureIds();
-    const responseReady = Boolean(state.viewVisible && isConversationPage(state.page) && target?.connected && !target.restarting && state.online && socketState === "connected" && !state.authBusy && uuidAvailable);
-    const ready = responseReady && !state.sending;
+    const { filesOnline, responseReady, ready } = sessionReadiness(state, target, uuidAvailable);
     const changingModel = modelChangePending(state, target), selectedModel = target && state.promptModels.get(draftKey(target));
     const draft = activeDraft(), writing = !!draft && !draft.busy && isConversationPage(state.page) && !state.authBusy && !state.sending && uuidAvailable;
     images.configure(target, writing || Boolean(isConversationPage(state.page) && target?.connected && !target.restarting && !state.sending && !changingModel && session?.capabilities.prompt && uuidAvailable), draft?.busy ? undefined : draft, selectedModel?.model.id ?? target?.model);
@@ -433,7 +432,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     setView("controls", {
       modelWait: modelWaitMessage(target),
       sending: Boolean(state.sending), agentMode: session?.agentMode, model: safe(currentModelName(session)), modelId: session?.model, reasoningEffort: session?.reasoningEffort, contextTier: session?.contextTier, ready, running, nextModel: selectedModel ? { ...selectedModel.model, name: selectedModel.name } : undefined,
-      runReconnecting, metadataLive: Boolean(session?.connected && state.online),
+      runReconnecting, filesOnline, metadataLive: Boolean(session?.connected && state.online),
       readOnly: draft ? !writing : !target || !session?.capabilities.prompt || Boolean(session.restarting) || Boolean(state.sending && state.sending.clearedVersion === undefined),
       interrupt: Boolean(session?.connected && session.capabilities.interrupt),
       userNavigation: isConversationPage(state.page) && isNativeAdapter(session?.adapter),

@@ -66,6 +66,28 @@ async function withPreview(width, request, baseURL, info, run) {
   const entry = await listen(tls);
   const website = createServer((req, res) => {
     if (req.url === "/data") return res.end("Loaded");
+    if (req.url === "/login" && req.method === "POST") {
+      res.writeHead(303, { location: "/account", "set-cookie": [
+        "app_session=logged-in; Domain=localhost; HttpOnly; SameSite=Lax; Path=/",
+        "csrf=browser-fixture; Path=/account",
+        "__Host-erga-shared=reserved; Path=/; HttpOnly; Secure",
+      ] });
+      return res.end();
+    }
+    if (req.url === "/logout" && req.method === "POST") {
+      res.writeHead(204, { "set-cookie": "app_session=; Path=/; Max-Age=0; HttpOnly; Domain=localhost" });
+      return res.end();
+    }
+    if (req.url === "/account") {
+      const loggedIn = req.headers.cookie?.split("; ").includes("app_session=logged-in");
+      res.writeHead(200, { "content-type": "text/html" });
+      return res.end(loggedIn ? "<h1>Signed in</h1>" : "<h1>Signed out</h1>");
+    }
+    if (req.url === "/account/api") {
+      return res.end(req.headers.authorization === "Bearer browser-fixture" &&
+        req.headers["x-csrf-token"] === "browser-fixture" && req.headers.cookie?.includes("app_session=logged-in") &&
+        !req.headers.cookie.includes("erga-shared") ? "Authorized" : "Denied");
+    }
     res.writeHead(200, { "content-type": "text/html", ...(req.url === "/blocked" ? { "x-frame-options": "DENY" } : {}) });
     res.end(`<h1>${req.url}</h1><input aria-label="Page input"><a href="/next">Next</a><div style="height:2000px"></div>
       <script>fetch("/data").then(r=>r.text()).then(value=>document.title=value)</script>`);
@@ -121,6 +143,24 @@ for (const width of [1440, 390]) test(`password shares work in a separate browse
     await unlock(password);
     await expect(guest.locator("h1")).toHaveText("/app?q=1");
     await expect(guest).toHaveTitle("Loaded");
+    await guest.evaluate(() => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = "/login";
+      document.body.append(form);
+      form.submit();
+    });
+    await expect(guest.locator("h1")).toHaveText("Signed in");
+    await guest.reload();
+    await expect(guest.locator("h1")).toHaveText("Signed in");
+    expect(await guest.evaluate(() => document.cookie)).toBe("csrf=browser-fixture");
+    expect(await guest.evaluate(async () => (await fetch("/account/api", {
+      headers: { Authorization: "Bearer browser-fixture", "X-CSRF-Token": document.cookie.split("=")[1] },
+    })).text())).toBe("Authorized");
+    await guest.evaluate(async () => { await fetch("/logout", { method: "POST" }); });
+    await guest.reload();
+    await expect(guest.locator("h1")).toHaveText("Signed out");
+    await guest.goto(link);
     await hit(guest.getByText("Next"));
     await expect(guest.locator("h1")).toHaveText("/next");
     await openSidebar(page);

@@ -2,6 +2,12 @@ import { request, type IncomingMessage, type ServerResponse, type IncomingHttpHe
 import type { Duplex } from "node:stream";
 import { createWebSocketStream, type WebSocket } from "ws";
 import type { PreviewTarget } from "../protocol/browser-preview.js";
+import type { PreviewAppCookies } from "./preview-app-auth.js";
+
+export interface PreviewAppAuth {
+  cookies: PreviewAppCookies;
+  authorization: string | undefined;
+}
 
 const requestFields = new Set(["accept", "accept-encoding", "accept-language", "content-type", "content-length",
   "range", "if-range", "if-none-match", "if-modified-since", "user-agent", "cache-control", "last-event-id"]);
@@ -14,7 +20,7 @@ export function previewFailure(output: ServerResponse | Duplex, status: number, 
   output.end(reason);
 }
 
-function responseHeaders(headers: IncomingHttpHeaders, local: URL, origin: string) {
+function responseHeaders(headers: IncomingHttpHeaders, local: URL, origin: string, appAuth?: PreviewAppAuth) {
   const result = { ...headers };
   for (const key of ["connection", "upgrade", "transfer-encoding", "keep-alive", "trailer", "set-cookie",
     "clear-site-data", "alt-svc", "strict-transport-security", "service-worker-allowed", "proxy-authenticate",
@@ -26,15 +32,28 @@ function responseHeaders(headers: IncomingHttpHeaders, local: URL, origin: strin
     if (destination.origin !== local.origin || destination.username || destination.password) throw new Error("Outside preview");
     result.location = origin + destination.pathname + destination.search + destination.hash;
   }
+  if (appAuth) {
+    const cookies = appAuth.cookies.response(headers["set-cookie"]);
+    if (cookies.length) result["set-cookie"] = cookies;
+    if (headers["www-authenticate"]) result["www-authenticate"] = headers["www-authenticate"];
+  }
   return result;
 }
 
 export function proxyPreview(wire: WebSocket, target: PreviewTarget, origin: string, incoming: IncomingMessage,
-  output: ServerResponse | Duplex, head?: Buffer) {
+  output: ServerResponse | Duplex, head?: Buffer, appAuth?: PreviewAppAuth) {
   const local = new URL(`http://${target.host}:${target.port}${incoming.url}`);
   const headers: IncomingHttpHeaders = { host: local.host, connection: head ? "Upgrade" : "close" };
   for (const [key, value] of Object.entries(incoming.headers)) {
     if (requestFields.has(key) || head && key.startsWith("sec-websocket-")) headers[key] = value;
+  }
+  if (appAuth) {
+    const cookies = appAuth.cookies.request(incoming.headers.cookie);
+    if (cookies) headers.cookie = cookies;
+    if (appAuth.authorization) headers.authorization = appAuth.authorization;
+    for (const name of ["x-csrf-token", "x-xsrf-token", "x-csrftoken"]) {
+      if (incoming.headers[name]) headers[name] = incoming.headers[name];
+    }
   }
   if (incoming.headers.origin) headers.origin = local.origin;
   if (head) headers.upgrade = "websocket";
@@ -62,7 +81,7 @@ export function proxyPreview(wire: WebSocket, target: PreviewTarget, origin: str
     response.on("error", fail);
     if (!("writeHead" in output)) return fail();
     try {
-      output.writeHead(response.statusCode ?? 502, responseHeaders(response.headers, local, origin));
+      output.writeHead(response.statusCode ?? 502, responseHeaders(response.headers, local, origin, appAuth));
       response.pipe(output);
     } catch { fail(); }
   });
@@ -72,6 +91,9 @@ export function proxyPreview(wire: WebSocket, target: PreviewTarget, origin: str
     output.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n");
     for (const name of ["sec-websocket-accept", "sec-websocket-protocol", "sec-websocket-extensions"]) {
       if (res.headers[name]) output.write(`${name}: ${res.headers[name]}\r\n`);
+    }
+    for (const cookie of appAuth?.cookies.response(res.headers["set-cookie"]) ?? []) {
+      output.write(`Set-Cookie: ${cookie}\r\n`);
     }
     output.write("\r\n");
     if (pending.length) output.write(pending);

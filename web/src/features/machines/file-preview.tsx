@@ -23,7 +23,6 @@ export function FilePreview(props: {
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
   const [previewBusy, setPreviewBusy] = createSignal(false);
-  const [visible, setVisible] = createSignal(!document.hidden);
   const [diffFind, setDiffFind] = createSignal<() => void>();
   const file = props.model.document;
   const previewFile = createMemo(file, undefined, { equals: (a, b) => {
@@ -35,7 +34,7 @@ export function FilePreview(props: {
   } });
   const openingName = () => props.model.openingPath().split(/[\\/]/).at(-1) || "file";
   const format = createMemo(() => previewFormat(file()?.path ?? ""));
-  const previewActive = () => props.active && visible() && mode() === "preview";
+  const previewActive = () => props.active && mode() === "preview";
   const loading = () => props.model.opening() || busy() || (previewActive() && previewBusy());
   const mountedPreview = createMemo<string | undefined>(previous => {
     const path = previewFile()?.path;
@@ -49,15 +48,8 @@ export function FilePreview(props: {
   };
   const lineCount = () => fileLineCount(file()?.content ?? "");
   createEffect(() => { if (mode() === "diff" && !canDiff()) setMode("source"); });
-  createEffect(on(() => props.active, active => {
-    if (!active) return;
-    setVisible(!document.hidden);
-    const visibilityChanged = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", visibilityChanged);
-    onCleanup(() => document.removeEventListener("visibilitychange", visibilityChanged));
-  }));
   let lastWatched: string | undefined;
-  const watchedPath = createMemo(() => props.active && visible() && (mode() !== "diff" || !file()) && (file()?.path ?? props.model.fileProblem()?.path));
+  const watchedPath = createMemo(() => props.active && (mode() !== "diff" || !file()) && (file()?.path ?? props.model.fileProblem()?.path));
   createEffect(on(watchedPath, path => {
     if (!path) return;
     const stop = watchFileResource(async () => {
@@ -77,7 +69,7 @@ export function FilePreview(props: {
   createEffect(on(mode, () => setNotice("")));
   createEffect(() => {
     const current = file(), version = ++renderVersion;
-    if (!current || current.binary || mode() !== "source" || !props.active || !visible()) { setBusy(false); return; }
+    if (!current || current.binary || mode() !== "source" || !props.active) { setBusy(false); return; }
     setBusy(true);
     void loadSourceView().then(runtime => {
       if (disposed || version !== renderVersion) return;
@@ -144,7 +136,7 @@ export function FilePreview(props: {
     }</Show>
     <Show when={mode() === "diff" && props.gitRoot}>{root =>
       <Show when={file()}>{current => <FileDiff path={current().path} root={root()} machineId={props.machineId}
-        actions={props.actions} active={props.active && visible()} setFind={action => setDiffFind(() => action)} />}</Show>
+        actions={props.actions} active={props.active} setFind={action => setDiffFind(() => action)} />}</Show>
     }</Show>
     {props.sessionFooterHost ? <Portal mount={props.sessionFooterHost}>{footer()}</Portal> : footer()}
   </section>;

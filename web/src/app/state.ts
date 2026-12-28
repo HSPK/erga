@@ -4,6 +4,7 @@ import type { SessionAge, SessionSort } from "../domain/session-recency.ts";
 import type { ProjectColor } from "../../../src/protocol/project-colors.ts";
 import type { AgentMode } from "../../../src/protocol.ts";
 import type { IssueSidebarState } from "./page-state-storage.ts";
+import type { RuntimeState } from "./runtime-state.ts";
 
 export type WorkspacePage = "sessions" | "project" | "machines" | "connections" | "settings" | "inbox";
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project" | "inbox">;
@@ -68,6 +69,15 @@ export interface TargetView {
   statusState?: string;
   sdk?: boolean;
 }
+export function sessionReadiness(state: RuntimeState, target: Session | null, uuidAvailable: boolean) {
+  const socket = state.socketStatus.state;
+  const online = Boolean(isConversationPage(state.page) && target?.connected && !target.restarting &&
+    state.online && !state.authBusy && uuidAvailable);
+  // A foreground socket probe must not deactivate an open file or enable commands.
+  const filesOnline = online && (socket === "connected" || socket === "checking");
+  const responseReady = online && state.viewVisible && socket === "connected";
+  return { filesOnline, responseReady, ready: responseReady && !state.sending };
+}
 export interface ControlsView {
   running?: boolean;
   runReconnecting?: boolean;
@@ -83,6 +93,7 @@ export interface ControlsView {
   reasoningEffort?: string;
   contextTier?: "default" | "long_context";
   ready?: boolean;
+  filesOnline?: boolean;
   metadataLive?: boolean;
   readOnly?: boolean;
   interrupt?: boolean;

@@ -6,7 +6,7 @@ import { previewTarget, type PreviewTarget } from "../protocol/browser-preview.j
 import { HttpError } from "../shared/service.js";
 import { authorized, sendWire } from "../shared/transport.js";
 import type { WebAuth } from "./web-auth.js";
-import { previewFailure, proxyPreview } from "./preview-proxy.js";
+import { previewFailure, proxyPreview, type PreviewAppAuth } from "./preview-proxy.js";
 import { previewSurface } from "./preview-surface.js";
 import type { PreviewSettings } from "./preview-settings.js";
 import type { PreviewShares } from "./preview-shares.js";
@@ -113,6 +113,7 @@ export class BrowserPreviews {
   async handle(request: IncomingMessage, output: ServerResponse | Duplex, head?: Buffer) {
     const host = request.headers.host?.toLowerCase() ?? "";
     const origin = `https://${host}`;
+    let appAuth: PreviewAppAuth | undefined;
     const deny = () => previewFailure(output, 403, "Preview unavailable or expired. Reopen it in erga.");
     if (!request.url?.startsWith("/") || request.url.startsWith("//") ||
       request.url.includes("\\") || request.headers["service-worker"]) return deny();
@@ -120,6 +121,9 @@ export class BrowserPreviews {
       const share = await this.shares.access(request, output, host);
       if (!share) return;
       if (!this.shares.current(share.id, share.revision)) return deny();
+      const authorization = request.headers.authorization;
+      appAuth = { cookies: share.cookies, authorization: authorization && !this.auth.isConsoleAuthorization(authorization)
+        ? authorization : undefined };
       const daemon = this.owner(share.target.machineId);
       if (!daemon || daemon.readyState !== WebSocket.OPEN || !this.capable.has(daemon)) {
         return previewFailure(output, 503, "The shared machine is offline. Try again later.");
@@ -176,7 +180,7 @@ export class BrowserPreviews {
       wire.once("close", () => grant.channels.delete(channel));
       if (!this.valid(grant) || output.destroyed || !grant.channels.has(channel)) { wire.terminate(); cancel(); return; }
       grant.channels.set(channel, () => wire.terminate());
-      try { proxyPreview(wire, grant.target, origin, request, output, head); }
+      try { proxyPreview(wire, grant.target, origin, request, output, head, appAuth); }
       catch { wire.terminate(); cancel(); }
     });
     if (!sendWire(grant.daemon, { type: "browser-preview", channel, ...grant.target })) cancel();

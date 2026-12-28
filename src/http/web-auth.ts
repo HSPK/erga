@@ -49,6 +49,11 @@ export class WebAuth {
     return this.credentials.some(credential => this.store.validBrowserSession(sessionHash, credential.fingerprint));
   }
 
+  isConsoleAuthorization(header: string) {
+    const value = header.replace(/^Bearer\s+/i, "").trim();
+    return this.credentials.some(credential => credential.token === value);
+  }
+
   authenticate(request: IncomingMessage, options: { requireOrigin: boolean }): AuthenticatedWebSession & { sessionHash: string } {
     const sameOrigin = this.sameOrigin(request, options.requireOrigin);
     if (request.headers.origin !== undefined && !sameOrigin) throw new WebAuthError(403, "Cross-origin request denied");

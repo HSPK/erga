@@ -429,9 +429,10 @@ Each private preview uses a one-time authorization and a host-only cookie bound 
 browser sign-in and the current daemon connection. Sharing the URL does not
 grant access. Sign-out, daemon replacement and 30 minutes without another
 request revoke access. Use trusted development services: their scripts run in
-your browser. The proxy supports same-origin HTTP, streaming and WebSockets,
-not upstream cookies, HTTP authentication, cross-origin redirects, or rewriting
-hard-coded URLs inside scripts. Use relative URLs for APIs and hot reload.
+your browser. Private previews do not forward application cookies or HTTP
+authentication. Both preview modes support same-origin HTTP, streaming and
+WebSockets, but not cross-origin redirects or rewriting hard-coded URLs inside
+scripts. Use relative URLs for APIs and hot reload.
 
 ### Share a preview with a password
 
@@ -448,6 +449,14 @@ Sharing stays enabled until you stop it, even after closing Browser, signing out
 or restarting erga. The machine and service must be online. The server stores
 share settings and salted password hashes in `$ERGA_HOME/preview-shares.json`.
 Visitors may need to re-enter their password after a restart.
+
+After entering the share password, visitors can sign in to the application
+itself. Shared previews forward application `Authorization` headers and HTTP
+authentication challenges. Cookies set by the application via `Set-Cookie`
+are restricted to the HTTPS share host and returned only for the visitor
+session that received them, including on WebSocket connections. The proxy
+does not forward erga credentials, the share password cookie or unrelated
+parent-domain cookies. A new share session may require a fresh application login.
 
 Use **Settings → General → Shared previews → Manage** to copy a service link,
 change the password or stop sharing. Changing the password keeps the link;

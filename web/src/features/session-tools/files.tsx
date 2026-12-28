@@ -79,7 +79,7 @@ export function SessionFiles(props: { actions: () => ApplicationActions; binding
     setShowDocument(false); setSidebarHidden(false);
     persist();
   }
-  const active = createMemo(() => isConversationPage(view.page) && view.sessionPanel === "files" && Boolean(machineId && cwd() && sessionToolsView.online));
+  const active = createMemo(() => isConversationPage(view.page) && view.sessionPanel === "files" && Boolean(machineId && cwd() && view.controls.filesOnline));
   const uploader = createFileUploader({
     machineId,
     model,
