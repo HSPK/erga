@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { createServer as createTLS } from "node:tls";
 import { connect } from "node:net";
 import { once } from "node:events";
-import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE } from "./fixtures.mjs";
+import { expandSessionProjects, CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, ISSUE_AGENT, MACHINE } from "./fixtures.mjs";
 import { openMachine, newMachineTab, openSidebar, panelAction } from "./panels.mjs";
 
 async function listen(server) {
@@ -410,7 +410,8 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
     const cwd = "/workspace/services/payments-api";
     await control("session", { id: DOCS, patch: { cwd } });
     const data = await (await request.get(`/api/project?${new URLSearchParams({ machineId: MACHINE, cwd })}`, { headers })).json();
-    const issues = [PAYMENTS, DOCS, PAYMENTS].map((id, index) => ({
+    await control("session", { id: PAYMENTS, patch: { ...ISSUE_AGENT, cwd } });
+    const issues = [PAYMENTS, DOCS, ISSUE_AGENT.id].map((id, index) => ({
       id: index + 1, title: `Preview ${index + 1}`, priority: "None", status: "Todo",
       sessionIds: [id], description: "", labels: [], relations: [], activity: [],
     }));

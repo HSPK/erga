@@ -49,9 +49,11 @@ In an issue’s **Activity**, type or paste Markdown into a comment to see the f
 
 Issue images keep their original PNG or JPEG data. Other supported image formats are converted to PNG. **New** and **Edit before sending** automatically compress oversized copies for the first message, just like chat. The saved issue stays intact. If there are more than 10 images, **New** opens an editable draft so you can choose which images to send.
 
-Under **Agent** on an issue or sub-issue, the first linked session is the lead. Open the chevron to add **Collaborators**. **Assign session** opens an existing project session without sending anything. **New** starts a session and sends the saved issue automatically. For a collaborator it requests an independent review by default; use **Edit before sending** for a specific task. Click a session pill to open its conversation.
+Under **Agent**, choose **Assign session** to open an unassigned project session without sending anything. **New** starts a session and sends the saved issue automatically; **Edit before sending** opens a draft instead. Click the agent pill to open its conversation.
 
-**Make lead** transfers responsibility without sending a prompt or interrupting either session. The former lead stays linked as a collaborator. Transfer first before unlinking a lead with collaborators. Older issues keep their previously assigned session. The lead manages issue status and submits the combined result for human review; collaborators report their part in comments.
+Each issue can have one agent, and a session can belong to only one issue, even after completion. To reassign, unlink the current session first. Unlinking does not stop it. For another agent, including an independent reviewer, choose **Add sub-issues** and assign a different session.
+
+On upgrade, each existing issue keeps its previous primary agent. If several issues claim the same session, priority is **In progress**, **In review**, **Todo**, **Backlog**, **Done**, then **Canceled**. The highest issue number breaks ties. Removed links appear in the original issue's **Activity** with their session IDs.
 
 Choose **Create issue** from a message's context menu to use its text without assigning the source session. Choose **Link session** to assign one explicitly. Parent and child issues have independent agents. **Session info** links back to explicitly linked issues. Review and completion are manual; ending a session does not close an issue.
 
@@ -87,9 +89,11 @@ are not downgraded. Inspect `journalctl --user -u 'erga-update-*'` for restart e
 development CLI or reload Copilot extensions.
 
 After a managed daemon passes its health check, its updater refreshes the
-user's installed `skills/erga/SKILL.md` under that daemon's Copilot home (including
-`--copilot-home` or `COPILOT_HOME`). Only a regular file matching the previous
-runtime's bundled skill is replaced. Missing, customized or symlinked skills
+installed `skills/erga/SKILL.md` under the daemon's Copilot home (including
+`--copilot-home` or `COPILOT_HOME`). Global npm updates (with lifecycle scripts enabled),
+`npm run build` and user-level `erga ext install` or `erga ext update` also refresh the local copy under
+`COPILOT_HOME` (default `~/.copilot`). A digest beside the skill identifies
+unmodified copies across updates. Missing, customized or symlinked skills
 are left alone. Skill updates do not restart Copilot or roll back a healthy daemon.
 
 **Upgrading from abr:** Older updaters do not follow the GitHub repository rename.
@@ -499,7 +503,7 @@ erga issue create "Check retries" --milestone <id> --labels api,tests --json
 erga issue list --milestone <id> --status Todo
 erga issue info <key> --json
 erga issue update <key> --session <session> --revision <revision>
-erga issue update <key> --lead-session <linked-session-id> --revision <revision>
+erga issue update <key> --unlink-session <session> --revision <revision>
 erga issue update <key> --status "In progress" --revision <revision>
 erga issue comment <key> "Verified retry behavior"
 erga issue update <key> --status "In review" --revision <revision>
@@ -530,18 +534,14 @@ instructions and a configured erga CLI. Issue drafts use the erga skill's first
 `issue info` read. No document text is added to prompts or repository files,
 and no background messages are sent. Treat project content as context, not permissions.
 
-`issue info` includes `issue.leadSessionId` and `issue.collaboratorSessionIds`.
-When Copilot supplies a matching local `COPILOT_AGENT_SESSION_ID`, the CLI
-also reports `sessionRole` (`lead` or `collaborator`). For a recognized
-collaborator the CLI allows comments but refuses issue updates and deletion.
+`issue info` includes `issue.sessionId` when assigned. When Copilot supplies
+`COPILOT_AGENT_SESSION_ID`, the CLI also reports `assignedToCurrentSession`.
+If another session owns the issue, the CLI allows comments but refuses updates and deletion.
 This prevents accidental edits, not a separate authorization boundary.
 
-When the erga skill creates a sub-issue, it starts and links a separate lead
-session by default. Ask for records only to skip the launch, or name an existing
-assignee. For shared work on one issue, add a collaborator instead. The skill
-dispatches ready work when execution is requested; the parent lead reviews and
-integrates results. Running `erga issue create --parent` directly only creates
-the record.
+Creating a sub-issue does not require starting an agent. The erga skill treats
+delegation, comments, replies to the parent and review as optional steps to use
+when appropriate. Running `erga issue create --parent` only creates the record.
 
 Use a milestone UUID and an issue number or its displayed key. `issue update`
 can link a session by its eight-character ID (`--session`), parent (`--parent`) or dependency
@@ -655,6 +655,12 @@ Leave **Trusted HTTPS origins** empty for local resources only. To allow externa
 
 In the web UI, right-click a file in the explorer, the session's changed-files list, or an open file tab and choose **Download**. This saves the original file, even when its preview is truncated.
 
+In **Files**, right-click a folder (long-press on touchscreens) and choose **Download**
+to save it as a ZIP. The archive includes the selected folder, nested and empty
+directories, and hidden files. Symbolic links and special files are skipped.
+For large trees, download smaller subfolders (up to 20,000 entries and 8 MiB of
+path names per archive). If a file changes during transfer, retry the download.
+
 ```sh
 erga machine list
 erga machine workspace info <machine>
@@ -662,6 +668,7 @@ erga machine file list <machine> --path /path/to/project
 erga machine file read <machine> /path/to/project/README.md
 erga machine file search <machine> "TODO" --path /path/to/project
 erga machine file download <machine> /path/to/report.pdf --output ./report.pdf
+erga machine file download <machine> /path/to/reports --folder --output ./reports.zip
 erga machine terminal open <machine> --cwd /path/to/project
 erga machine terminal list <machine>
 erga machine terminal close <machine> <terminal-uuid>

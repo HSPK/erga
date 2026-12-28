@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { shortId } from "../shared/short-id.js";
 import { projectKey } from "../protocol/favorites.js";
 import {
   blankProject, issueSummary, mergeProject, projectHeader, type ProjectChanges, type ProjectPatch, type ProjectSync, type ProjectView,
 } from "../protocol/project-changes.js";
-import { emptyProjectPlan, issueKey, projectSchema, type Project, type ProjectIssue, type ProjectTarget } from "../protocol/projects.js";
+import { emptyProjectPlan, issueKey, projectIssueSchema, projectPlanSchema, projectSchema, recordActivity, type Project, type ProjectIssue, type ProjectTarget } from "../protocol/projects.js";
 import { issueInfo, readProject, type ProjectRead } from "../protocol/project-context.js";
 
 const collections = [
@@ -18,12 +20,69 @@ export const projectTables = `
     revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(project,kind,id,seq)
   ) WITHOUT ROWID;
   CREATE INDEX IF NOT EXISTS project_record_changes ON project_records(project,kind,revision);
+  CREATE INDEX IF NOT EXISTS issue_assignment ON project_records(json_extract(body,'$.sessionIds[0]')) WHERE kind='issues';
 `;
+
+const legacyIssue = projectIssueSchema.extend({
+  sessionIds: projectIssueSchema.shape.sessionIds.element.array().max(64), leadSessionId: z.string().optional(),
+});
+const legacyProject = projectSchema.extend({
+  plan: z.object({ ...projectPlanSchema.shape, issues: z.array(legacyIssue) }).strict().optional(),
+});
 
 export class ProjectRecords {
   private readonly key: string;
   constructor(private db: DatabaseSync, private target: ProjectTarget) {
     this.key = projectKey(target.machineId, target.cwd);
+  }
+
+  static migrateAssignments(db: DatabaseSync) {
+    if (db.prepare("SELECT 1 FROM store_meta WHERE key='single_issue_agent'").get()) return;
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // Include linked rollback-era projects in the same ranking, without rewriting their snapshots.
+      for (const row of db.prepare(`SELECT key,body FROM projects p WHERE NOT EXISTS
+        (SELECT 1 FROM project_records WHERE project=p.key AND kind='header')
+        AND EXISTS (SELECT 1 FROM json_each(p.body,'$.plan.issues') WHERE json_array_length(value,'$.sessionIds')>0)`).iterate()) {
+        const project = legacyProject.parse(JSON.parse(String(row.body)));
+        const records = new ProjectRecords(db, project);
+        if (records.key !== row.key) throw new Error("Invalid legacy project target.");
+        records.replace(project);
+      }
+      const affected = db.prepare(`WITH ranked AS (
+        SELECT project,id,row_number() OVER (
+          PARTITION BY coalesce(json_extract(body,'$.leadSessionId'),json_extract(body,'$.sessionIds[#-1]'))
+          ORDER BY CASE json_extract(body,'$.status')
+            WHEN 'In progress' THEN 1 WHEN 'In review' THEN 2 WHEN 'Todo' THEN 3
+            WHEN 'Backlog' THEN 4 WHEN 'Done' THEN 5 ELSE 6 END, CAST(id AS INTEGER) DESC, project
+        ) AS rank, json_type(body,'$.leadSessionId') AS explicit, json_array_length(body,'$.sessionIds') AS links
+        FROM project_records WHERE kind='issues' AND json_array_length(body,'$.sessionIds')>0
+      ) SELECT project,id,rank FROM ranked WHERE rank>1 OR explicit IS NOT NULL OR links>1 ORDER BY project`).all();
+      const header = db.prepare("SELECT body FROM project_records WHERE project=? AND kind='header'");
+      const tail = db.prepare("SELECT coalesce(max(seq),-1)+1 AS n FROM project_records WHERE project=? AND kind='activity' AND id=?");
+      let current: ProjectRecords | undefined;
+      for (const row of affected) {
+        const id = String(row.id);
+        if (!current || current.key !== row.project) {
+          const value = JSON.parse(String(header.get(row.project!)!.body));
+          current = new ProjectRecords(db, value);
+          current.writer(++value.revision)("header", value);
+        }
+        const put = current.writer(current.currentRevision());
+        const { leadSessionId, ...issue } = legacyIssue.parse(current.one("issues", id));
+        const assigned = row.rank === 1 ? leadSessionId ?? issue.sessionIds.at(-1) : undefined;
+        const removed = issue.sessionIds.filter(session => session !== assigned);
+        issue.sessionIds = assigned ? [assigned] : [];
+        if (removed.length) {
+          const note = `Unlinked during one-agent migration: ${removed.map(session => shortId(session)).join(", ")}`;
+          const entry = recordActivity(issue, note).activity.at(-1)!;
+          issue.activity.push(entry);
+          put("activity", entry, id, Number(tail.get(current.key, id)!.n));
+        }
+        put("issues", issueSummary(issue), id);
+      }
+      db.exec("INSERT OR REPLACE INTO store_meta VALUES ('single_issue_agent','1'); COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
   }
 
   private transaction<T>(write: () => T) {

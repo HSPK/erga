@@ -11,6 +11,7 @@
 }
 #sidebar-issues .card-machine { margin: 0; overflow: hidden; white-space: nowrap; }
 #sidebar-issues .issue-symbol { width: var(--nav-icon); height: var(--nav-icon); }
+#sidebar-issues :is(.issue-branch, [data-issue-order-id]) { position: relative; min-width: 0; }
 #sidebar-issues .inventory-row-shell:not(:hover) > :is(.project-open, [data-parent-id], [data-context]):not(:focus-visible, :active, [aria-pressed="true"]) {
   color: var(--muted);
 }

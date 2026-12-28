@@ -10,7 +10,7 @@ while you coordinate the work in one place.
 
 [![erga showing project issues, linked sessions and milestone progress](site/assets/issues.png)](https://hspk.github.io/erga/#tour)
 
-- **Projects and issues** — Keep notes, milestones and acceptance criteria together. Link sessions to an issue, designate a lead and invite collaborators.
+- **Projects and issues** — Keep notes, milestones and acceptance criteria together. Assign one agent per issue and delegate independent work through sub-issues.
 - **Live sessions** — Read native history, inspect tool calls, send prompts and respond to supported approval requests from the browser or CLI.
 - **Machine workspaces** — Browse files, review Git diffs and open independent terminals on connected machines with workspace access enabled.
 

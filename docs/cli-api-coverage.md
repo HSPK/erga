@@ -30,7 +30,7 @@ the exact session key from `GET /api/sessions`, not the CLI ID.
 | Directory paging/filter/order/hidden/revision: `directory` | missing | `machine file list` |
 | File support: `file-capabilities` | missing | `machine file capabilities` |
 | Bounded text/binary detection: `file`, `file-document`, `file-window` | missing | `machine file read [--document \| --line N]` |
-| Original file bytes: `file-serve` | missing | `machine file download --output ...`; bounded chunks, pinned revision, exclusive local creation |
+| Original file bytes and folder ZIPs: `file-serve`, `file-stat`, `directory` | missing | `machine file download [--folder] --output ...`; bounded chunks, pinned revisions, exclusive local creation |
 | File content search/cancel: `search`, `search-cancel` | missing | `machine file search/cancel`; regex/case/hidden/glob; optional preselected `--id` allows cancellation from another client |
 | Independent PTY lifecycle: `terminal-open`, `terminal-close` | missing | `machine terminal open/close`; explicit cwd and dimensions |
 | Native history: GET `/api/sessions/:id/events` | client helper only | `session history`; bounded single-page after/before/tail, snapshot, epoch |

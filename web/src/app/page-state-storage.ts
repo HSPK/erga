@@ -13,7 +13,7 @@ const issueSidebar = z.object({
   expandedIssues: z.array(z.string().max(26016)).max(1000).default([]),
   status: z.enum(["Open", "All", "Backlog", "Todo", "In progress", "In review", "Done", "Canceled"]),
   priority: z.enum(["All", "None", "Urgent", "High", "Medium", "Low"]),
-  label: z.string().max(40), machine: z.string().max(128), sort: z.enum(["Priority", "Issue ID", "Title"]),
+  label: z.string().max(40), machine: z.string().max(128), sort: z.enum(["Manual", "Priority", "Issue ID", "Title"]),
 }).strict();
 export type IssueSidebarState = z.infer<typeof issueSidebar>;
 const panelKind = z.enum(["", "files", "browser", "todos", "schedules", "tasks", "agents", "mcp", "lsp", "memory", "skills"]);
@@ -70,6 +70,7 @@ export const pageStateSchema = z.object({
   expandedProjects: z.array(z.string().max(16384)).max(1000).optional(),
   projectOrder: z.array(z.string().max(16384)).max(1000).optional(),
   sessionOrder: z.array(z.string().max(512)).max(2000).optional(),
+  issueOrders: z.array(z.tuple([z.string().max(26016), z.array(z.number().int().positive()).max(2000)])).max(100).optional(),
   sidebarWidth: z.number().finite().min(1).max(480).nullable(),
   composerHeight: z.number().finite().min(44).max(420).nullable(),
   theme: z.enum(["light", "dark"]).nullable(),
@@ -111,7 +112,7 @@ export function connectingTheme() {
 }
 
 export const readingStateSchema = pageStateSchema.pick({
-  version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true,
+  version: true, scope: true, selection: true, reading: true, expandedProjects: true, projectOrder: true, sessionOrder: true, issueOrders: true,
   sessionFileStates: true, sessionPanelStates: true, sessionPanel: true, sessionPanelWidth: true, sessionPanelSide: true,
 }).extend({
   // Read pins from the browser-only version once; new snapshots omit them.
@@ -128,7 +129,7 @@ function mergeOrder(previous: readonly string[] | undefined, stored: readonly st
   return resolved === undefined ? undefined : [...resolved];
 }
 
-function mergeSessionStates<T extends [string, ...unknown[]]>(previous: T[] | undefined, stored: T[] | undefined,
+function mergeKeyedStates<T extends [string, ...unknown[]]>(previous: T[] | undefined, stored: T[] | undefined,
   incoming: T[] | undefined): T[] | undefined {
   if (!previous && !stored && !incoming) return undefined;
   const before = new Map((previous ?? []).map(entry => [entry[0], entry]));
@@ -147,8 +148,9 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const expandedProjects = mergeOrder(previous?.expandedProjects, stored.expandedProjects, incoming.expandedProjects);
   const projectOrder = mergeOrder(previous?.projectOrder, stored.projectOrder, incoming.projectOrder);
   const sessionOrder = mergeOrder(previous?.sessionOrder, stored.sessionOrder, incoming.sessionOrder);
-  const sessionFileStates = mergeSessionStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
-  const sessionPanelStates = mergeSessionStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
+  const issueOrders = mergeKeyedStates(previous?.issueOrders, stored.issueOrders, incoming.issueOrders);
+  const sessionFileStates = mergeKeyedStates(previous?.sessionFileStates, stored.sessionFileStates, incoming.sessionFileStates);
+  const sessionPanelStates = mergeKeyedStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
   const issueSidebarActive = (previous?.issueSidebarActive ?? false) === incoming.issueSidebarActive
     ? stored.issueSidebarActive ?? incoming.issueSidebarActive : incoming.issueSidebarActive;
   const issueWindow = previous?.issueWindow?.width === incoming.issueWindow?.width && previous?.issueWindow?.height === incoming.issueWindow?.height
@@ -159,6 +161,7 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }),
+    ...(issueOrders === undefined ? {} : { issueOrders }),
     ...(sessionFileStates === undefined ? {} : { sessionFileStates }),
     ...(sessionPanelStates === undefined ? {} : { sessionPanelStates }) };
 }

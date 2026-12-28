@@ -51,8 +51,7 @@ export const projectIssueSchema = z.object({
   id: issueId, title, description: z.string().max(32768), status: z.enum(issueStatuses), priority: z.enum(issuePriorities),
   images: z.array(issueImageSchema).min(1).optional(),
   labels: z.array(title.max(40)).max(20), parentId: issueId.optional(), milestoneId: z.uuid().optional(),
-  dueDate: z.iso.date().optional(), sessionIds: z.array(z.string().min(1).max(512)).max(64),
-  leadSessionId: z.string().min(1).max(512).optional(),
+  dueDate: z.iso.date().optional(), sessionIds: z.array(z.string().min(1).max(512)).max(1),
   relations: z.array(z.object({ type: z.enum(issueRelations), issueId }).strict()).max(64),
   activity: z.array(activityEntrySchema),
 }).strict();
@@ -60,25 +59,19 @@ export type ProjectIssue = z.infer<typeof projectIssueSchema>;
 export type ProjectMilestone = z.infer<typeof milestoneSchema>;
 export type ProjectUpdate = z.infer<typeof updateSchema>;
 
-// Before explicit ownership, the last linked session was the assigned agent.
-export function issueLead(issue: ProjectIssue | undefined) {
-  return issue?.leadSessionId ?? issue?.sessionIds.at(-1);
+export function issueSession(issue: ProjectIssue | undefined) {
+  return issue?.sessionIds[0];
 }
 
-export function changeIssueSession(issue: ProjectIssue, action: "link" | "lead" | "unlink", id: string): ProjectIssue {
-  const lead = issueLead(issue);
-  const linked = issue.sessionIds.includes(id);
+export function changeIssueSession(issue: ProjectIssue, action: "link" | "unlink", id: string): ProjectIssue {
+  const current = issueSession(issue);
   if (action === "link") {
-    if (linked) return issue;
-    return { ...issue, sessionIds: [...issue.sessionIds, id], leadSessionId: lead ?? id };
+    if (current === id) return issue;
+    if (current) throw new Error("Issue already assigned. Unlink its session first or create a sub-issue.");
+    return { ...issue, sessionIds: [id] };
   }
-  if (!linked) throw new Error("Session is not linked to this issue.");
-  if (action === "lead") return lead === id ? issue : { ...issue, leadSessionId: id };
-  if (id === lead && issue.sessionIds.length > 1) throw new Error("Make a collaborator the lead before unlinking the current lead.");
-  const next = { ...issue, sessionIds: issue.sessionIds.filter(item => item !== id) };
-  if (!next.sessionIds.length) delete next.leadSessionId;
-  else next.leadSessionId = lead;
-  return next;
+  if (current !== id) throw new Error("Session is not linked to this issue.");
+  return { ...issue, sessionIds: [] };
 }
 
 function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], nextIssue: number) {
@@ -87,11 +80,14 @@ function validLinks(issues: ProjectIssue[], milestones: ProjectMilestone[], next
   if (ids.size !== issues.length || stages.size !== milestones.length) return false;
   const parents = new Map<number, number[]>();
   const blocked = new Map<number, number[]>();
+  const assigned = new Set<string>();
   for (const item of issues) {
+    const session = issueSession(item);
+    if (session && assigned.has(session)) return false;
+    if (session) assigned.add(session);
     if (item.id >= nextIssue || item.milestoneId && !stages.has(item.milestoneId) ||
-        item.leadSessionId && !item.sessionIds.includes(item.leadSessionId) ||
         item.parentId && !ids.has(item.parentId) ||
-        new Set(item.sessionIds).size !== item.sessionIds.length || new Set(item.labels).size !== item.labels.length ||
+        new Set(item.labels).size !== item.labels.length ||
         new Set(item.relations.map(link => link.issueId)).size !== item.relations.length) return false;
     if (item.parentId) parents.set(item.id, [item.parentId]);
     const dependencies: number[] = [];
@@ -125,7 +121,7 @@ export const projectPlanSchema = z.object({
   updates: z.array(updateSchema), health, targetDate: z.iso.date().optional(),
   resources: z.array(z.object({ title, url: resourceUrl }).strict()),
 }).strict().refine(plan => new Set(plan.updates.map(update => update.id)).size === plan.updates.length &&
-  validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies, lead and milestone links.");
+  validLinks(plan.issues, plan.milestones, plan.nextIssue), "Check issue hierarchy, dependencies, unique session assignments and milestone links.");
 export type ProjectPlan = z.infer<typeof projectPlanSchema>;
 
 export function emptyProjectPlan(): ProjectPlan {

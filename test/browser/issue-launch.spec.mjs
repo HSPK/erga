@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { imageInfo, imageInputError, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE } from "../../extensions/copilot/image-input.mjs";
-import { CONTROL_URL, DOCS, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
+import { CONTROL_URL, DOCS, ISSUE_AGENT, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
 import { expectDisclosure, openSidebar, openWorkspaceControls } from "./panels.mjs";
 
 const headers = { authorization: `Bearer ${TEST_TOKEN}` };
@@ -216,60 +216,51 @@ test("Files collapse and agent window close are distinct actions", async ({ page
 
 for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "phone" : "desktop"}`, () => {
   test.use(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
-  test("adding and promoting a collaborator keeps both sessions and sends no extra prompts", async ({ page, request }, info) => {
+  test("an assigned issue offers only its agent until explicitly unlinked", async ({ page, request }, info) => {
     const starts = await start(page, request, { assign: true });
     const activate = locator => phone ? locator.tap() : locator.click();
     const button = name => page.getByRole("button", { name, exact: true });
     const read = async () => (await project(request)).plan.issues[0];
-    const lead = page.locator('.issue-link-row[data-role="lead"]');
     await activate(button("Close agent"));
     const agents = page.getByRole("region", { name: "Issue agent" });
     const heading = agents.getByRole("heading", { name: "Agent", exact: true });
     await expect(heading).toBeVisible();
-    const position = await heading.boundingBox();
-    await expect(lead).toHaveText("Payments API");
-    await page.screenshot({ path: info.outputPath("agent-collapsed.png"), fullPage: true, animations: "disabled" });
-    await activate(button("Manage sessions"));
-    await expect(agents.getByRole("heading", { name: "Collaborators" })).toBeVisible();
-    expect(await heading.boundingBox()).toEqual(position);
-    await activate(button("Start session"));
-    await expect.poll(() => starts.length).toBe(1);
-    await expect(page.locator("#sessions-page")).toBeHidden();
-    const helper = sessionId(starts[0]);
-    await register(request, starts[0]);
-    await expect.poll(() => commands(request)).toMatchObject([{ sessionId: helper, text: expect.stringContaining("Role: Collaborator") }]);
-    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
-    await expect(page.locator("#sessions-page")).toBeHidden();
-    await activate(button("Open session Issue session"));
-    const header = page.locator("#sessions-page .conversation-heading");
-    await expect(header).toContainText("Issue session");
-    await expect(header).not.toContainText(/linking|linked session|collaborator/i);
-    await page.screenshot({ path: info.outputPath("collaborator-header.png"), fullPage: true, animations: "disabled" });
-    await activate(button("Close agent"));
-    await expect(button("Unlink session Payments API")).toBeHidden();
-    await expect(lead).toContainText("Payments API");
-    await expect(button("Make Issue session lead")).toBeVisible();
-    await page.screenshot({ path: info.outputPath("collaboration.png"), fullPage: true, animations: "disabled" });
-    await activate(button("Make Issue session lead"));
-    await expect.poll(read).toMatchObject({ leadSessionId: helper, sessionIds: [PAYMENTS, helper] });
+    await expect(agents.getByRole("button")).toHaveCount(2);
+    await expect(button("Open session Payments API")).toBeVisible();
+    await expect(button("Start session")).toHaveCount(0);
+    await expect(button("Assign session")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("single-agent.png"), fullPage: true, animations: "disabled" });
+    await activate(button("Unlink session Payments API"));
+    await expect.poll(read).toMatchObject({ sessionIds: [] });
     await page.reload();
-    await expect(lead).toContainText("Issue session");
-    await activate(button("Manage sessions"));
-    await expect(button("Make Payments API lead")).toBeVisible();
-    await activate(button("Make Payments API lead"));
-    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, helper] });
-    await activate(button("Unlink session Issue session"));
-    await expect.poll(read).toMatchObject({ leadSessionId: PAYMENTS, sessionIds: [PAYMENTS] });
-    expect(await commands(request)).toHaveLength(1);
+    await expect(button("Start session")).toBeVisible();
+    await openAssignmentRow(page);
+    expect(starts).toHaveLength(0);
+    expect(await commands(request)).toHaveLength(0);
   });
 });
 
-test("session chat and session management animate both ways and respect reduced motion", async ({ page, request }) => {
+test("only available sessions can be assigned to a sub-issue", async ({ page, request }) => {
+  await start(page, request, { assign: true });
+  await page.getByRole("button", { name: "Close agent" }).click();
+  expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch: { ...ISSUE_AGENT, cwd } } })).ok()).toBe(true);
+  await page.getByLabel("Add sub-issue", { exact: true }).click();
+  const draft = page.getByRole("region", { name: "New sub-issue" });
+  await draft.getByLabel("Sub-issue title").fill("Independent review");
+  await draft.getByLabel("Link session").click();
+  await expect(page.getByRole("option", { name: "Payments API" })).toHaveCount(0);
+  await page.getByRole("option", { name: ISSUE_AGENT.title }).click();
+  await draft.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => project(request)).toMatchObject({ plan: { issues: [
+    { sessionIds: [PAYMENTS] }, { parentId: 1, sessionIds: [ISSUE_AGENT.id] },
+  ] } });
+  expect(await commands(request)).toEqual([]);
+});
+
+test("session chat animates both ways and respects reduced motion", async ({ page, request }) => {
   await start(page, request, { assign: true });
   const panel = page.locator("#sessions-page");
   const pill = page.locator(".issue-session-pill");
-  const manage = page.getByRole("button", { name: "Manage sessions" });
-  const options = page.locator(".issue-session-options");
   await expect(pill).toHaveAttribute("aria-expanded", "true");
   await expect.poll(() => panel.evaluate(el => el.getAnimations().length)).toBe(0);
   const reversal = await pill.evaluate(button => {
@@ -290,8 +281,6 @@ test("session chat and session management animate both ways and respect reduced 
   for (const reduced of [false, true]) {
     await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
     await expectDisclosure(pill, panel, false, { floating: true, reduced });
-    await expectDisclosure(manage, options, true, { reduced });
-    await expectDisclosure(manage, options, false, { reduced });
     await expectDisclosure(pill, panel, true, { floating: true, reduced });
     await expect(page.locator("#message")).toHaveValue("Keep my other draft");
   }
@@ -471,7 +460,6 @@ test("switching workspaces restores the exact issue session unless it was unlink
   await expect(page.locator("#message")).toHaveValue("Other session");
   const data = await project(request);
   data.plan.issues[0].sessionIds = [];
-  delete data.plan.issues[0].leadSessionId;
   expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
   await group.locator(".project-open").click();
   await expect(page.getByRole("button", { name: "Assign session" })).toBeVisible();
@@ -654,10 +642,7 @@ test("the issue chat launches on first send and delivers the edited message only
   await expect(page.getByRole("button", { name: "Open session Issue session" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start session" })).toBeHidden();
   await page.screenshot({ path: info.outputPath("issue-session-mobile.png"), animations: "disabled" });
-  await page.getByRole("button", { name: "Manage sessions" }).click();
-  await expect(page.getByRole("button", { name: "Start session" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Unlink session Issue session" })).toBeVisible();
-  await openAssignmentRow(page);
   expect(await commands(request)).toMatchObject([
     { sessionId: sessionId(launch), generation: "issue-launch", text: "My edited first message" },
   ]);
@@ -736,7 +721,8 @@ test("New starts once with the saved issue and leaves unsent edits in Edit befor
   await register(request, starts[0]);
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(starts[0]), kind: "prompt", text: initialDraft }]);
   await page.getByRole("button", { name: "Close agent" }).click();
-  await page.getByRole("button", { name: "Manage sessions" }).click();
+  await expect(page.getByRole("button", { name: "New session options" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Unlink session Issue session" }).click();
   await editBeforeSending(page);
   await expect(page.locator("#message")).toHaveValue("Do not send this draft");
   expect(starts).toHaveLength(1);
@@ -918,7 +904,7 @@ for (const fault of ["none", "lost workspace reply", "missed changes", "lost sta
     await expect(page.locator(`.issue-link-row[data-session-id="${id}"]`)).toBeVisible();
     await expect(page.locator("#sessions-page")).toBeHidden();
     expect(links).toEqual([{ machineId: MACHINE, cwd: root, issueId: 1, sessionId: id, generation: "created-session" }]);
-    expect((await read()).plan.issues[0].activity.filter(item => item.text === "Started lead session")).toHaveLength(1);
+    expect((await read()).plan.issues[0].activity.filter(item => item.text === "Started agent session")).toHaveLength(1);
     expect(workspaceReads).toBe(fault === "lost workspace reply" ? 2 : 1);
     expect(launches).toHaveLength(1);
     if (fault === "none") await page.screenshot({ path: info.outputPath("herdr-linked.png"), fullPage: true, animations: "disabled" });
@@ -1204,7 +1190,6 @@ test("issue launch waits for the receipt and appends only its link after concurr
       const latest = await project(request);
       latest.summary = "Changed elsewhere";
       latest.plan.issues[0].title = "Edited while launching";
-      latest.plan.issues[0].sessionIds.push(PAYMENTS);
       expect((await request.put("/api/project", { headers, data: latest })).ok()).toBe(true);
       return route.continue();
     }, { times: 1 });
@@ -1213,7 +1198,7 @@ test("issue launch waits for the receipt and appends only its link after concurr
   const message = page.locator("#message");
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: initialDraft }]);
   await expect.poll(() => project(request)).toMatchObject({ summary: "Changed elsewhere",
-    plan: { issues: [{ title: "Edited while launching", leadSessionId: PAYMENTS, sessionIds: [PAYMENTS, sessionId(launch)] }] } });
+    plan: { issues: [{ title: "Edited while launching", sessionIds: [sessionId(launch)] }] } });
   await message.fill("My revised draft");
   await page.screenshot({ path: info.outputPath("review-draft.png"), animations: "disabled", fullPage: true });
   await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).click();
@@ -1222,6 +1207,18 @@ test("issue launch waits for the receipt and appends only its link after concurr
   await expect(message).toHaveValue("My revised draft");
   const recorded = await request.post(`${CONTROL_URL}/commands`, { headers });
   expect((await recorded.json()).commands).toHaveLength(1);
+});
+
+test("a competing assignment wins without sending the launch draft to either session", async ({ page, request }) => {
+  const launch = await submit(page, await start(page, request));
+  const data = await project(request);
+  data.plan.issues[0].sessionIds = [PAYMENTS];
+  expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+  await register(request, launch);
+  await expect(page.locator("#sessions-page").getByRole("alert")).toContainText("link could not be confirmed");
+  await expect(page.locator("#message")).toHaveValue(initialDraft);
+  expect((await project(request)).plan.issues[0].sessionIds).toEqual([PAYMENTS]);
+  expect(await commands(request)).toEqual([]);
 });
 
 test("a mismatched issue link receipt keeps the draft and never dispatches", async ({ page, request }) => {

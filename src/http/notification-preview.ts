@@ -45,9 +45,7 @@ export async function sessionPreview(store: StoreAccess, read: HistoryRead, targ
   const [index, body] = await Promise.all([project, reply]);
   const latest = store.getSession(id);
   if (latest?.generation !== target.generation || latest.cwd !== cwd) return;
-  const linked = index?.changes.issues?.filter(issue => issue.sessionIds.includes(id));
-  const issue = linked?.sort((a, b) => Number(b.status === "In progress") - Number(a.status === "In progress") ||
-    (b.activity.at(-1)?.at ?? "").localeCompare(a.activity.at(-1)?.at ?? "") || b.id - a.id)[0];
+  const issue = index?.changes.issues?.find(item => item.sessionIds.includes(id));
   const title = issue?.title || store.sessionName(id) || latest.title || "Untitled session";
   if ("body" in target) return { title, body: target.body };
   return { title, body: latest.lastResponse?.completed && latest.lastResponse.id === target.responseId ? body : undefined };

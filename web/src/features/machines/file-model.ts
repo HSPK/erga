@@ -2,8 +2,9 @@ import type { GitStatusEntry, WorkspaceReply } from "../../../../src/protocol/ma
 import { audioMimeType, videoMimeType } from "../../../../src/protocol/local-report-protocol.ts";
 export type Directory = Extract<WorkspaceReply, { operation: "directory" }>;
 export type FileEntry = Directory["entries"][number];
-export function fileTransferUrl(machineId: string, operation: "download" | "video" | "audio", file: { path: string; root: string; revision: string }) {
+export function fileTransferUrl(machineId: string, operation: "download" | "video" | "audio", file: { path: string; root: string; revision: string; folder?: boolean }) {
   const query = new URLSearchParams({ path: file.path, root: file.root, revision: file.revision });
+  if (file.folder) query.set("folder", "true");
   return `/api/machines/${encodeURIComponent(machineId)}/${operation}?${query}`;
 }
 const pathSeparator = (path: string) => /^(?:[a-z]:\\|\\\\)/i.test(path) ? "\\" : "/";

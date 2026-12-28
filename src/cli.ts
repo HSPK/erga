@@ -93,6 +93,7 @@ for (const operation of ["install", "update", "status", "remove"] as const) {
       if (operation === "install" || operation === "update") {
         await initialize();
         const path = await installExtension(settings);
+        if (!options.project) await (await import("./updates/activate.js")).syncLocalSkill();
         const status = await extensionStatus(settings);
         if (options.json) printJson({ operation, ...status });
         else printFields("Extension", [["Status", operation === "update" ? "updated" : "installed"],

@@ -30,6 +30,7 @@ import { formulaFormats } from "../features/timeline/math-syntax.ts";
 import type { MessagePin } from "../features/timeline/message-pins.ts";
 import { groupSessionProjects, moveProjectId, moveSessionId } from "../domain/model.ts";
 import { sidebarProjects } from "../features/sessions/sidebar-projects.ts";
+import { sidebarIssueMoves } from "../features/sessions/issue-order.ts";
 import { activeDraft, modelCommand, setDraftSettings } from "../features/sessions/conversation-drafts.ts";
 import { issueFromMessage } from "../features/projects/session-issues.tsx";
 import { animateProjectFlip, animateSessionFlip } from "../shared/inventory-reorder.ts";
@@ -295,6 +296,8 @@ export function createSessionActions(context: SessionActionsContext) {
       base.selection = () => ranges.map(range => range.toString()).join("");
     }
     if (target?.closest("[data-creating-id]")) return null;
+    const issueMoves = sidebarIssueMoves(target);
+    if (issueMoves) return { ...base, kind: "sidebar-issue", ...issueMoves };
     const sessionNode = target?.closest<HTMLElement>("[data-session-id]");
     if (sessionNode) {
       const session = state.sessions.find(item => item.id === sessionNode.dataset.sessionId);
@@ -346,6 +349,10 @@ export function createSessionActions(context: SessionActionsContext) {
 
   function contextAction(action: ContextAction, context: ContextTarget) {
     if (!state.authenticated || context.epoch !== state.epoch) return;
+    if (context.kind === "sidebar-issue" && (action === "issue-move-up" || action === "issue-move-down")) {
+      context.move(action === "issue-move-up" ? -1 : 1);
+      return;
+    }
     if (context.kind === "group") {
       if (!view.sidebarGroups[context.name]) return;
       if (action === "search-group") document.querySelector<HTMLInputElement>(`#${context.name}-group input[type=search]`)?.focus();

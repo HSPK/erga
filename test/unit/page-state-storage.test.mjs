@@ -117,6 +117,14 @@ test("reading metadata preserves another tab's expanded projects, project order,
   assert.deepEqual(reordered.sessionOrder, ["s3", "s1", "s2"]);
   assert.deepEqual(mergeReadingState(incoming, merged, incoming), merged);
 });
+test("different issue branches retain independent manual orders across tabs", () => {
+  const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null, issueOrders: [["A:0", [1, 2]]] };
+  const stored = { ...base, issueOrders: [["A:0", [2, 1]], ["B:0", [1, 2]]] };
+  const incoming = { ...base, issueOrders: [...base.issueOrders, ["A:1", [4, 3]]] };
+  const merged = mergeReadingState(base, stored, incoming);
+  assert.deepEqual(merged.issueOrders, [...stored.issueOrders, ["A:1", [4, 3]]]);
+});
+
 test("a passive tab cannot undo a sidebar mode change, but switching back to Projects can", () => {
   const legacy = { version: 1, scope: "a".repeat(64), selection: null, reading: null };
   const issues = { ...legacy, issueSidebarActive: true };

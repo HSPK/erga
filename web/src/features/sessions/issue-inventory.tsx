@@ -1,6 +1,6 @@
 import { For, Show, batch, createEffect, createMemo, createSelector, createSignal, mapArray, on, onCleanup, untrack, type JSX } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
-import { issueKey, issueLead, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { issueKey, issueSession, issuePriorities, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
@@ -15,6 +15,8 @@ import { ProjectLeading } from "../projects/identity.tsx";
 import { QuickIssueStatus } from "../projects/issues-fields.tsx";
 import { countSubIssue, issueIndex, recordActivity, updateIssue } from "../projects/issues-model.ts";
 import { pendingIssueSessions } from "./conversation-drafts.ts";
+import { createIssueOrder } from "./issue-order.ts";
+import { createIssueExits } from "./issue-exit.ts";
 import "./issue-inventory.css";
 
 type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & {
@@ -52,7 +54,7 @@ function projectRows(project: Project, previous?: IssueRow[]): IssueRow[] {
       byId ??= new Map(previous.map(row => [row.id, row]));
       old = byId.get(id);
     }
-    const assigned = issueLead(item);
+    const assigned = issueSession(item);
     if (old && old.parentId === parentId && old.title === title && old.priority === priority && old.status === status &&
         old.assigned === assigned && sameOrder(old.labels, labels)) return old;
     return { id, key: issueKey(project, id), parentId, title, priority, labels, status, assigned };
@@ -153,7 +155,7 @@ export function createIssueInventory(actions: () => ApplicationActions) {
       return items.map(row => {
         const issue = byId?.get(row.id);
         const status = latest.get(row.id) ?? issue?.status ?? row.status;
-        const assigned = issue && !owner?.saving ? issueLead(issue) : row.assigned;
+        const assigned = issue && !owner?.saving ? issueSession(issue) : row.assigned;
         return status === row.status && assigned === row.assigned ? row : { ...row, status, assigned };
       });
     }, [], { equals: sameOrder });
@@ -292,14 +294,16 @@ export function IssueInventory(props: {
   const filtering = () => !!query() || settings.status !== "Open" || settings.priority !== "All" || !!settings.label;
   const projects = createMemo(mapArray(inventory.targets, key => {
     const rows = inventory.rowsFor(key);
+    const priorityCompare = (a: IssueRow, b: IssueRow) =>
+      priorityOrder.indexOf(a.priority) - priorityOrder.indexOf(b.priority) || b.id - a.id;
+    const order = createIssueOrder(key, rows, priorityCompare);
     const groupLabel = createMemo(() => inventory.groups().get(key)?.label);
-    const tree = createMemo(() => {
-      const { status, priority, label, sort } = settings;
+    const filtered = createMemo(() => {
+      const { status, priority, label } = settings;
       const search = query();
       const name = search ? groupLabel() ?? "" : "";
       const items = rows();
       const byId = new Map<number, IssueRow>();
-      const children = new Map<number, { total: number; done: number; matches: IssueRow[] }>();
       const matching = new Set<number>();
       for (const row of items) {
         byId.set(row.id, row);
@@ -307,20 +311,34 @@ export function IssueInventory(props: {
           (priority === "All" || row.priority === priority) && (!label || row.labels.includes(label)) &&
           matchesSearch(row, name, search);
         if (match) matching.add(row.id);
+      }
+      // Include the whole path to each match without counting ancestors as matches.
+      const visible = new Set(matching);
+      for (const id of visible) {
+        const parent = byId.get(id)?.parentId;
+        if (parent) visible.add(parent);
+      }
+      return { byId, matching, visible };
+    });
+    const exits = createIssueExits(filtered);
+    const tree = createMemo(() => {
+      const { current: { byId, matching, visible }, leaving } = exits.presentation();
+      const sort = settings.sort;
+      const children = new Map<number, { total: number; done: number; matches: IssueRow[] }>();
+      for (const row of byId.values()) {
         if (!row.parentId) continue;
         const branch = children.get(row.parentId) ?? { total: 0, done: 0, matches: [] };
         countSubIssue(branch, row);
         children.set(row.parentId, branch);
       }
-      const compare = (a: IssueRow, b: IssueRow) => (sort === "Priority" ? priorityOrder.indexOf(a.priority) - priorityOrder.indexOf(b.priority)
-        : sort === "Title" ? a.title.localeCompare(b.title) : 0) || b.id - a.id;
-      // Include the whole path to each match without counting ancestors as matches.
-      const visible = new Set(matching);
+      const compare = sort === "Manual" ? order.compare : sort === "Priority" ? priorityCompare :
+        (a: IssueRow, b: IssueRow) => (sort === "Title" ? a.title.localeCompare(b.title) : 0) || b.id - a.id;
+      const mounted = leaving.length ? new Set([...visible, ...leaving]) : visible;
       const roots: IssueRow[] = [];
-      for (const id of visible) {
+      for (const id of mounted) {
         const row = byId.get(id)!;
         if (row.parentId) {
-          visible.add(row.parentId);
+          if (mounted !== visible) mounted.add(row.parentId);
           children.get(row.parentId)!.matches.push(row);
         } else roots.push(row);
       }
@@ -328,9 +346,9 @@ export function IssueInventory(props: {
       for (const branch of children.values()) branch.matches.sort(compare);
       return { byId, roots, children, matching };
     });
-    return { key, tree };
+    return { key, tree, order, exits };
   }));
-  const matches = createMemo(() => projects().filter(project => project.tree().matching.size), [], { equals: sameOrder });
+  const matches = createMemo(() => projects().filter(project => project.tree().roots.length), [], { equals: sameOrder });
   const scopes = createMemo(issueScopes);
   let viewport!: HTMLDivElement;
   let restore = true;
@@ -364,7 +382,7 @@ export function IssueInventory(props: {
       inventoryScrollEdges(el, offset => setView("issueSidebar", "scroll", offset));
     }}>
       <div id="sidebar-issues" class="session-list" aria-label="Available issues">
-        <For each={matches()}>{({ key, tree }) => {
+        <For each={matches()}>{({ key, tree, order, exits }) => {
           const group = () => inventory.groups().get(key)!;
           const target = { machineId: group().machineId, cwd: group().path };
           const selected = createSelector(() => view.page === "project" && view.projectId === key ? view.projectRoute : "");
@@ -403,9 +421,10 @@ export function IssueInventory(props: {
             return { roots, children, more };
           });
           let body!: HTMLDivElement;
-          function Row(id: number, action?: () => JSX.Element) {
+          function Row(id: number, parent: number | undefined, action: () => JSX.Element) {
             const name = issueKey(target, id);
             const issue = createMemo<IssueRow>(previous => tree().byId.get(id) ?? previous!);
+            const reorder = order.row(id, parent, () => parent ? page().children.get(parent) ?? [] : page().roots);
             const status = createMemo(() => issue().status);
             const assigned = createMemo(() => issue().assigned);
             const starting = createMemo(() => pending().get(branchKey(id)));
@@ -416,7 +435,7 @@ export function IssueInventory(props: {
               const dot = sessionIndicator(session);
               if (dot.state === "working" || dot.state === "attention" || dot.state === "unread" || dot.state === "waiting") return dot;
             });
-            return <InventoryRow shellProps={{ class: "issue-tree-row sidebar-issue" }} data-issue-key={name} data-assigned={assigned()} title={issue().title}
+            return <InventoryRow {...reorder} shellProps={{ class: "issue-tree-row sidebar-issue" }} data-issue-key={name} data-assigned={assigned()} title={issue().title}
               data-pending-session={starting()}
               data-parent-id={issue().parentId} data-context={!tree().matching.has(id) ? "" : undefined}
               tooltip={false} aria-description={`${name}, ${status()}`}
@@ -424,10 +443,10 @@ export function IssueInventory(props: {
               leadingAction={<QuickIssueStatus issue={issue()} disabled={false}
                 change={(status, note) => void inventory.changeStatus(key, issue(), status, note)} />}
               meta={<Show when={indicator()}>{dot => <SessionIndicator state={dot().state} label={dot().label} />}</Show>}
-              action={action?.()}
-              onClick={() => props.open(key, id, assigned())} />;
+              action={action()}
+              onClick={event => { if (!order.suppress(event)) props.open(key, id, assigned()); }} />;
           }
-          function Branch(id: number, depth: number): JSX.Element {
+          function Branch(id: number, depth: number, parent?: number): JSX.Element {
             const branch = createMemo(() => tree().children.get(id));
             const open = createMemo(() => isOpen(id));
             const fold = createInventoryFold(open, value => {
@@ -441,16 +460,16 @@ export function IssueInventory(props: {
               <Button class="row-fold sidebar-issue-fold" aria-expanded={open()} onClick={fold.toggle}
                 aria-label={`${open() ? "Collapse" : "Expand"} sub-issues of ${tree().byId.get(id)?.title}`}
                 aria-description={`${branch()?.done} of ${branch()?.total} completed`}><Icon name="caret" /></Button>);
-            return <div>
-              {Row(id, action)}
+            return <div data-issue-order-id={id} data-dragging={order.isDragging(String(id)) || undefined}>
+              {Row(id, parent, action)}
               <Show when={branch()?.matches.length}>
                 <div ref={fold.ref} class="inventory-list issue-branch fold-body" inert={!open()} style={{ "--issue-depth": depth + 1 }}>
-                  <For each={children()}>{child => Branch(child, depth + 1)}</For>
+                  <For each={children()}>{child => Branch(child, depth + 1, id)}</For>
                 </div>
               </Show>
             </div>;
           }
-          return <section class="project-group" data-project-key={key}>
+          return <section ref={exits.mount} class="project-group" data-project-key={key}>
             <div class="project-heading inventory-row-shell">
               <Button class="inventory-row project-toggle" aria-expanded={!collapsed()} aria-disabled={filtering()}
                 aria-label={`${collapsed() ? "Expand" : "Collapse"} ${group().label}`} aria-description={`${tree().matching.size} matching issues`}

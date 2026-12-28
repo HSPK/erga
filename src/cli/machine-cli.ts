@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { open, unlink } from "node:fs/promises";
+import { posix, win32 } from "node:path";
 import { Option, type Command } from "commander";
 import { connectionOptions, display, integer, selectMachine, type ClientFactory, type ClientOptions } from "./resource-cli.js";
 import { workspaceQuerySchema, type WorkspaceQuery } from "../protocol/machine-workspace-protocol.js";
 import { FILE_SERVE_CHUNK_BYTES } from "../protocol/local-report-protocol.js";
 import { openFileDownload } from "../workspace/file-download.js";
+import { openFolderDownload } from "../workspace/folder-download.js";
 import { cliFavorites } from "./cli-output.js";
 
 interface Options extends ClientOptions {
@@ -62,11 +64,12 @@ export function registerMachineCommands(program: Command, clientFor: ClientFacto
     .option("--glob <pattern>", "File glob").option("--id <uuid>", "Preselected search UUID for cancellation from another client");
   register(file, "cancel", "Cancel a file search", (_options, [id]) => workspaceQuerySchema.parse({ operation: "search-cancel", id }))
     .argument("<id>", "Search UUID returned by search");
-  file.command("download").description("Download original file bytes in revision-bound chunks; never overwrite")
-    .argument("<machine>", "Machine ID, hostname or unique match").argument("<path>", "Remote file path")
+  file.command("download").description("Download a file or ZIP a folder in bounded chunks; never overwrite")
+    .argument("<machine>", "Machine ID, hostname or unique match").argument("<path>", "Remote file or folder path")
+    .option("--folder", "Download the folder recursively as a ZIP archive")
     .requiredOption("--output <path>", "New local output file").option("--cwd <directory>", "Remote base directory for relative paths")
     .option("--json", "Output JSON").action(async (target: string, path: string, _options, command: Command) => {
-      const options = command.optsWithGlobals<ClientOptions & { output: string; cwd?: string }>(), client = await clientFor(options);
+      const options = command.optsWithGlobals<ClientOptions & { output: string; cwd?: string; folder?: boolean }>(), client = await clientFor(options);
       const machine = await selectMachine(client, target);
       const info = options.cwd === undefined ? await client.workspace(machine.id, { operation: "info" }) : undefined;
       const cwd = options.cwd ?? (info?.operation === "info" ? info.root : undefined);
@@ -75,11 +78,21 @@ export function registerMachineCommands(program: Command, clientFor: ClientFacto
       const output = await open(options.output, "wx", 0o600);
       let completed = false;
       try {
-        const download = await openFileDownload(query => client.workspace(machine.id, query), initial);
-        for await (const bytes of download.chunks()) await output.writeFile(bytes);
+        const read = (query: WorkspaceQuery) => client.workspace(machine.id, query);
+        const paths = initial.cwd.startsWith("/") ? posix : win32;
+        if (!paths.isAbsolute(initial.cwd)) throw new Error("Remote base directory must be absolute");
+        const download = options.folder
+          ? await openFolderDownload(read, paths.resolve(initial.cwd, path))
+          : await openFileDownload(read, initial);
+        let size: number;
+        if ("writeTo" in download) size = await download.writeTo(bytes => output.writeFile(bytes));
+        else {
+          for await (const bytes of download.chunks()) await output.writeFile(bytes);
+          size = download.size;
+        }
         await output.sync();
         completed = true;
-        display("File download", { machineId: machine.id, path: download.path, output: options.output, size: download.size, revision: download.revision }, options.json);
+        display(options.folder ? "Folder download" : "File download", { machineId: machine.id, path: download.path, output: options.output, size, revision: download.revision }, options.json);
       } finally {
         await output.close();
         if (!completed) await unlink(options.output);

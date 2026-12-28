@@ -12,6 +12,7 @@ import { BridgeStore } from "../../dist/storage/store.js";
 import { IssueLaunches } from "../../dist/http/issue-launches.js";
 import { compactStorage, migrateStorage } from "../../dist/storage/storage-maintenance.js";
 import { storageHome } from "../../dist/shared/config.js";
+import { shortId } from "../../dist/shared/short-id.js";
 import { commandResult, existingCommand } from "../../dist/sessions/commands.js";
 import type { Command, Session } from "../../dist/protocol.js";
 import type { ConnectionDelivery } from "../../dist/protocol/connection-delivery.js";
@@ -150,9 +151,6 @@ test("issue launches bind out-of-order registrations without a browser and ignor
     return id;
   };
   const links = () => store.getProject(target).plan!.issues.map(item => item.sessionIds);
-  const first = randomUUID(), second = randomUUID();
-  await Promise.all([launch(1, first), launch(2, second)]);
-  await assert.rejects(launch(2, first), /already exists/);
   const unrelated = randomUUID();
   await assert.rejects(launch(1, unrelated, randomUUID()), /receipt did not match/);
   register(unrelated);
@@ -160,15 +158,23 @@ test("issue launches bind out-of-order registrations without a browser and ignor
   await launch(1, wrong);
   register(wrong, "/other");
   assert.deepEqual(links(), [[], []]);
+  const first = randomUUID(), second = randomUUID();
+  await Promise.all([launch(1, first), launch(2, second)]);
+  await assert.rejects(launch(2, first), /already exists/);
+  await assert.rejects(launch(1), /already starting/);
   const b = register(second);
   assert.deepEqual(links(), [[], [b]]);
   const a = register(first);
   assert.deepEqual(links(), [[a], [b]]);
   const stopped = randomUUID();
+  await assert.rejects(launch(1), /unavailable/);
+  const saved = store.getProject(target);
+  saved.plan!.issues[0]!.sessionIds = [];
+  assert.ok(store.setProject(saved));
   await launch(1, stopped);
   launches.close();
   register(stopped);
-  assert.deepEqual(links(), [[a], [b]]);
+  assert.deepEqual(links(), [[], [b]]);
 });
 
 test("launch links require a connected generation in the project and add one activity even on replay", t => {
@@ -192,23 +198,55 @@ test("launch links require a connected generation in the project and add one act
   assert.deepEqual(store.linkIssueSession(link), { revision: 2, changed: false });
   const issue = store.getProject(target).plan!.issues[0]!;
   assert.deepEqual(issue.sessionIds, [session.id]);
-  assert.equal(issue.leadSessionId, session.id);
-  assert.deepEqual(issue.activity.map(entry => entry.text), ["Started lead session"]);
+  assert.deepEqual(issue.activity.map(entry => entry.text), ["Started agent session"]);
   const second = { ...session, nativeSessionId: "second", id: `${session.machineId}:extension:second` };
   store.putSession(second);
-  assert.deepEqual(store.linkIssueSession({ ...link, sessionId: second.id }), { revision: 3, changed: true });
+  assert.equal(store.linkIssueSession({ ...link, sessionId: second.id }), undefined);
   const linked = store.getProject(target);
-  const both = linked.plan!.issues[0]!;
-  assert.deepEqual(both.sessionIds, [session.id, second.id]);
-  assert.equal(both.leadSessionId, session.id);
-  delete both.leadSessionId;
-  const saved = store.setProject(linked)!;
-  assert.equal(saved.plan!.issues[0]!.leadSessionId, session.id);
-  store.putSession({ ...second, cwd: "/elsewhere" });
-  assert.equal(store.setProject({ ...saved, plan: { ...plan, issues: [{ ...both, leadSessionId: second.id }] } }), undefined);
-  both.sessionIds = [second.id];
-  assert.equal(store.setProject({ ...linked, revision: saved.revision }), undefined);
-  assert.equal(projectPlanSchema.safeParse({ ...plan, issues: [{ ...both, leadSessionId: session.id }] }).success, false);
+  assert.equal(linked.revision, 2);
+  assert.equal(store.setProject({ ...linked, plan: { ...plan, issues: [{ ...issue, sessionIds: [second.id] }] } }), undefined);
+  assert.equal(projectPlanSchema.safeParse({ ...plan, issues: [{ ...issue, sessionIds: [session.id, second.id] }] }).success, false);
+  const two = store.setProject({ ...linked, plan: { ...plan, nextIssue: 3, issues: [issue, task(2)] } })!;
+  assert.equal(store.linkIssueSession({ ...link, issueId: 2 }), undefined);
+  const duplicate = structuredClone(two);
+  duplicate.plan!.issues[1]!.sessionIds = [session.id];
+  assert.equal(projectPlanSchema.safeParse(duplicate.plan).success, false);
+  assert.equal(store.patchProject(projectPatch(two, duplicate)), undefined);
+  const moved = { ...target, cwd: "/elsewhere" };
+  store.putSession({ ...session, ...moved });
+  assert.equal(store.setProject({ ...store.getProject(moved), plan: { ...plan, issues: [issue] } }), undefined);
+});
+
+test("migration keeps the highest priority then newest assignment and journals removed links once", async t => {
+  const home = await mkdtemp(join(tmpdir(), "erga-agent-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, "server.sqlite");
+  const session = makeSession(), helper = makeSession();
+  const target = { machineId: session.machineId, cwd: session.cwd };
+  const key = projectKey(target.machineId, target.cwd);
+  const first = task(1, { sessionIds: [session.id, helper.id], status: "In progress" });
+  const original = { ...blankProject(target), revision: 7, plan: { ...emptyProjectPlan(), nextIssue: 6, issues: [
+    { ...first, leadSessionId: session.id }, task(2, { sessionIds: [session.id], status: "Done" }),
+    task(3, { sessionIds: [helper.id] }), task(4, { sessionIds: [helper.id] }), task(5, { sessionIds: [session.id] }),
+  ] } };
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE projects(key TEXT PRIMARY KEY, body TEXT NOT NULL, revision INTEGER NOT NULL)");
+  db.prepare("INSERT INTO projects VALUES (?,?,?)").run(key, JSON.stringify(original), original.revision);
+  db.close();
+  for (let i = 0; i < 2; i++) {
+    const store = new BridgeStore(path, { history: false });
+    try {
+      const project = store.getProject(target);
+      assert.equal(project.revision, 8);
+      const issues = project.plan!.issues;
+      assert.deepEqual(issues.map(item => item.sessionIds), [[session.id], [], [], [helper.id], []]);
+      assert.deepEqual(issues.map(item => item.activity.length), [1, 1, 1, 0, 1]);
+      assert.ok(issues[0]!.activity[0]!.text.includes(shortId(helper.id)));
+      assert.ok(issues[1]!.activity[0]!.text.includes(shortId(session.id)));
+      const delta = store.syncProject(target, { since: 7, issue: 2 });
+      assert.equal(delta.changes.issues!.find(item => item.id === 2)!.activity.length, 1);
+    } finally { store.close(); }
+  }
 });
 
 test("planning counts only active leaf issues and rejects broken hierarchies and dependencies", () => {
@@ -248,8 +286,7 @@ test("project plans preserve legacy data, bind new links to the workspace and ne
   store.close();
   const reopened = new BridgeStore(path, { history: false });
   try {
-    assert.deepEqual(reopened.getProject(target), { ...old, plan: { ...plan,
-      issues: [task(1, { sessionIds: [session.id], leadSessionId: session.id })] }, revision: 2 });
+    assert.deepEqual(reopened.getProject(target), { ...old, plan, revision: 2 });
     const removed = reopened.setProject({ ...saved, plan: { ...plan, issues: [] } })!;
     assert.equal(reopened.setProject({ ...removed, plan }), undefined);
     assert.equal(reopened.setProject({ ...old, revision: removed.revision }), undefined);

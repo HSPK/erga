@@ -46,35 +46,29 @@ async function fixture(t: TestContext, persistence = {}) {
   return { run: (...args: string[]) => input("", ...args), as, input, target, other, client: new ErgaClient(url, token) };
 }
 
-test("issue leads survive collaboration and transfer independently of parent and link order", async t => {
-  const { run, as, target, other } = await fixture(t);
-  const lead = shortId(`${target.machineId}:extension:demo`), helper = shortId(`${target.machineId}:extension:helper`);
-  await run("issue", "create", "Parent", "--session", helper);
-  await run("issue", "create", "Child", "--parent", "1", "--session", lead);
-  const added = await as("demo", "issue", "update", "2", "--session", helper);
-  assert.equal(added.issue.leadSessionId, lead);
-  assert.deepEqual(added.issue.collaboratorSessionIds, [helper]);
-  assert.deepEqual((await run("issue", "list", "--session", lead)).issues.map((row: { leadSessionId: string }) => row.leadSessionId), [lead]);
-  assert.deepEqual((await run("project", "info", "--full")).plan.issues[1].sessionIds, [lead, helper]);
-  assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "collaborator");
-  await assert.rejects(as("helper", "issue", "update", "2", "--status", "In review"), /collaborator/);
-  await assert.rejects(as("helper", "issue", "update", "2", "--lead-session", helper), /collaborator/);
-  await assert.rejects(run("issue", "update", "2", "--unlink-session", lead), /before unlinking/);
-  await assert.rejects(run("issue", "update", "2", "--lead-session", shortId(`${other}:extension:demo`)), /not linked/);
-  const comment = await as("helper", "issue", "comment", "2", "Ready for the lead");
-  await assert.rejects(run("issue", "update", "2", "--lead-session", helper, "--revision", String(added.revision)), /Project changed/);
-  const handoff = await as("demo", "issue", "update", "2", "--lead-session", helper, "--revision", String(comment.revision));
-  assert.deepEqual(handoff.issue.sessionIds, [lead, helper]);
-  assert.deepEqual(handoff.issue.collaboratorSessionIds, [lead]);
-  assert.ok(handoff.issue.activity.at(-1).text.includes(helper));
-  assert.doesNotMatch(JSON.stringify(handoff), /:extension:/);
-  assert.equal((await as("helper", "issue", "info", "2")).sessionRole, "lead");
-  await assert.rejects(as("demo", "issue", "delete", "2", "--yes"), /collaborator/);
-  await as("helper", "issue", "update", "2", "--unlink-session", lead, "--status", "In review");
-  const unlinked = await run("issue", "update", "2", "--unlink-session", helper);
-  assert.equal(unlinked.issue.leadSessionId, undefined);
-  assert.deepEqual(unlinked.issue.sessionIds, []);
-  assert.equal((await run("issue", "info", "1")).issue.leadSessionId, helper);
+test("issue assignments are exclusive even for completed parents and require explicit unlink", async t => {
+  const { run, as, target } = await fixture(t);
+  const parent = shortId(`${target.machineId}:extension:demo`), child = shortId(`${target.machineId}:extension:helper`);
+  await run("issue", "create", "Parent", "--session", parent, "--status", "Done");
+  await assert.rejects(run("issue", "create", "Child", "--parent", "1", "--session", parent), /already assigned/);
+  await assert.rejects(run("issue", "update", "1", "--session", child), /Unlink/);
+  const created = await run("issue", "create", "Child", "--parent", "1", "--session", child);
+  assert.equal(created.issue.id, 2);
+  assert.equal(created.issue.sessionId, child);
+  assert.doesNotMatch(JSON.stringify(created), /:extension:|collaborator|leadSessionId/);
+  assert.equal((await as("helper", "issue", "info", "2")).assignedToCurrentSession, true);
+  assert.equal((await as("demo", "issue", "info", "2")).assignedToCurrentSession, false);
+  await assert.rejects(as("demo", "issue", "update", "2", "--status", "In review"), /another session/);
+  await assert.rejects(as("demo", "issue", "delete", "2", "--yes"), /another session/);
+  await as("demo", "issue", "comment", "2", "Reviewed");
+  await assert.rejects(run("issue", "update", "2", "--unlink-session", child, "--revision", String(created.revision)), /Project changed/);
+  const unlinked = await as("helper", "issue", "update", "2", "--unlink-session", child);
+  assert.equal(unlinked.issue.sessionId, undefined);
+  assert.ok(unlinked.issue.activity.at(-1).text.includes(child));
+  await assert.rejects(run("issue", "update", "2", "--session", parent), /already assigned/);
+  await run("issue", "update", "1", "--unlink-session", parent);
+  await run("issue", "update", "2", "--session", parent);
+  assert.deepEqual((await run("issue", "list", "--session", parent)).issues.map((row: { id: number }) => row.id), [2]);
 });
 
 test("project CLI pins the machine and cwd, preserves documents and refuses stale edits", async t => {

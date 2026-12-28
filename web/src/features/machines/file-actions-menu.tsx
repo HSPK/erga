@@ -24,6 +24,7 @@ export function FileActionsMenu(props: {
   const [open, setOpen] = createSignal(false);
   let skipFocusRestore = false;
   const canMutate = () => Boolean(props.model.capabilities().fileUploads);
+  const canDownload = (folder: boolean) => props.model.capabilities().fileServing && (!folder || props.model.capabilities().fileRevisions);
   const prepare = (event: MouseEvent | PointerEvent) => {
     event.stopPropagation();
     const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-file-action]") : null;
@@ -33,7 +34,7 @@ export function FileActionsMenu(props: {
       return;
     }
     const root = props.model.root();
-    if (root && canMutate() && (props.createFolder || props.uploadTo) && event.currentTarget instanceof HTMLElement) {
+    if (root && (canMutate() || canDownload(true)) && (props.createFolder || props.uploadTo) && event.currentTarget instanceof HTMLElement) {
       setTarget({ element: event.currentTarget, path: root, root, folder: true, workspace: true });
       return;
     }
@@ -57,7 +58,7 @@ export function FileActionsMenu(props: {
     if (action === "root" && current.folder && !current.workspace) props.setRoot?.(current.path);
     if (action === "new-folder" && current.folder && canMutate()) { skipFocusRestore = true; props.createFolder?.(current.path); }
     if (action === "upload" && current.folder && canMutate()) props.uploadTo?.(current.path);
-    if (action === "download" && !current.folder && props.model.capabilities().fileServing) void props.model.download(current.path);
+    if (action === "download" && canDownload(current.folder)) void props.model.download(current.path, current.folder);
     if (action === "copy-path" && !current.workspace) return props.model.copy(current.path);
     if (action === "copy-name" && !current.workspace) return props.model.copy(fileName(current.path));
     if (action === "copy-relative" && !current.workspace) {
@@ -68,6 +69,10 @@ export function FileActionsMenu(props: {
   return <ContextMenu modal={false} fitViewport overflowPadding={8} overlap onOpenChange={setOpen}>
     <MenuLifecycle root={props.model.root()} hasTarget={Boolean(target())} />
     <ContextMenu.Trigger as="div" {...props.surface} disabled={!target()}
+      onTouchEnd={(event: TouchEvent) => {
+        // Releasing a long press must not also activate the row behind its menu.
+        if (open() && event.cancelable) event.preventDefault();
+      }}
       onContextMenu={prepare} onPointerDown={event => {
         // The entire list is one menu trigger, so its rows aren't outside clicks to Kobalte.
         if (event.button === 0 && open()) setTarget(undefined);
@@ -102,11 +107,13 @@ export function FileActionsMenu(props: {
         </Show>
         <CopyMenuItem label="Copy name" copy={() => run("copy-name")} />
       </Show>
-      <Show when={target()?.folder
-        ? Boolean((!target()?.workspace && props.setRoot) || ((props.createFolder || props.uploadTo) && canMutate()))
-        : props.model.capabilities().fileServing}>
+      <Show when={canDownload(!!target()?.folder) || target()?.folder &&
+        ((!target()?.workspace && props.setRoot) || ((props.createFolder || props.uploadTo) && canMutate()))}>
         <Show when={!target()?.workspace}><ContextMenu.Separator class="context-separator" /></Show>
-        <Show when={target()?.folder} fallback={<ContextMenu.Item class="context-item" onSelect={() => run("download")}><Icon name="download" />Download</ContextMenu.Item>}>
+        <Show when={canDownload(!!target()?.folder)}>
+          <ContextMenu.Item class="context-item" onSelect={() => run("download")}><Icon name="download" />Download</ContextMenu.Item>
+        </Show>
+        <Show when={target()?.folder}>
           <Show when={props.createFolder && canMutate()}>
             <ContextMenu.Item class="context-item" onSelect={() => run("new-folder")}><Icon name="folder" />New folder…</ContextMenu.Item>
           </Show>

@@ -438,7 +438,7 @@
   min-height: 0;
 }
 .issue-select-pair { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; }
-.issue-sessions, .issue-session-options { display: grid; row-gap: 4px; min-width: 0; }
+.issue-sessions { display: grid; row-gap: 4px; min-width: 0; }
 .issue-sessions .issue-select-pair { display: flex; }
 .issue-properties .issue-add { flex: none; }
 .issue-sessions .issue-link-row { min-width: 0; gap: 4px; }

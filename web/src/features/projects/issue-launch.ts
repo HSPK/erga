@@ -1,5 +1,5 @@
 import { marked } from "marked";
-import { effectiveMilestone, issueKey, issueLead, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, issueKey, type Project, type ProjectIssue, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import { imageToken } from "../../../../extensions/copilot/message-images.mjs";
 import { issueIndex } from "./issues-model.ts";
 
@@ -44,7 +44,6 @@ export function issueTask(project: Project, issue: ProjectIssue): IssueLaunch {
   const milestoneId = effectiveMilestone(issue, byId);
   const milestone = plan?.milestones.find(item => item.id === milestoneId);
   const context = [`Machine: ${machineId}`, `Project: ${cwd}`, `Issue: ${key}`];
-  if (issueLead(issue)) context.push("Role: Collaborator");
   if (parent) context.push(`Parent: ${issueKey(project, parent.id)} — ${parent.title}`);
   if (milestone) context.push(`Milestone: ${milestone.title}`);
   const names = new Set<string>();
@@ -58,7 +57,6 @@ export function issueTask(project: Project, issue: ProjectIssue): IssueLaunch {
     return { ...image, name };
   });
   const body = issueMessage(issue.description, images?.map(image => imageToken(image.name)) ?? []);
-  const role = issueLead(issue) ? "Assist the lead. Unless given a specific task, review independently and report findings in an issue comment. Do not change issue status." : "";
-  const draft = [`Work on erga issue ${key}: ${issue.title}`, context.join("\n"), role, body].filter(Boolean).join("\n\n");
+  const draft = [`Work on erga issue ${key}: ${issue.title}`, context.join("\n"), body].filter(Boolean).join("\n\n");
   return { machineId, cwd, issueId: issue.id, title, draft, images };
 }

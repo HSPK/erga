@@ -35,7 +35,7 @@ export function SessionFilters(props: { onChange: ApplicationActions["setSession
         { id: "sidebar-issue-machine", name: "Machine", label: "Filter issues by machine", icon: "machines", value: settings.machine,
           options: machines, change: change("machine") },
         { id: "sidebar-issue-sort", name: "Sort by", label: "Sort issues by", icon: "sort-order", value: settings.sort,
-          options: ["Priority", "Issue ID", "Title"].map(label => ({ value: label, label })), change: change("sort") },
+          options: ["Manual", "Priority", "Issue ID", "Title"].map(label => ({ value: label, label })), change: change("sort") },
       ];
     }
     return [

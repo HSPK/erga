@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  effectiveMilestone, emptyProjectPlan, issueKey, issueLead, issueScope, milestoneProgress,
+  effectiveMilestone, emptyProjectPlan, issueKey, issueScope, milestoneProgress,
   projectDocumentSchema, projectIssueSchema, projectPlanSchema, projectSchema, projectTargetSchema,
   type Project, type ProjectIssue,
 } from "./projects.js";
@@ -18,8 +18,7 @@ const overviewSchema = z.object({
 });
 export const issueDetail = projectIssueSchema.omit({ images: true }).extend({
   key: z.string(), effectiveMilestoneId: z.uuid().optional(), imageCount: z.number().int(),
-  collaboratorSessionIds: projectIssueSchema.shape.sessionIds.optional(),
-}).transform(item => ({ ...item, ...issueAgents(item) }));
+});
 export const projectReadSchema = projectTargetSchema.extend({
   query: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("overview") }).strict(),
@@ -40,15 +39,10 @@ export const projectReadReplySchema = projectTargetSchema.extend({
 export type ProjectRead = z.infer<typeof projectReadSchema>;
 export type ProjectReadReply = z.infer<typeof projectReadReplySchema>;
 
-function issueAgents(item: ProjectIssue) {
-  const leadSessionId = issueLead(item);
-  return { leadSessionId, collaboratorSessionIds: item.sessionIds.filter(id => id !== leadSessionId) };
-}
-
 export function issueInfo(project: Project, item: ProjectIssue) {
   const { images, ...fields } = item;
   const byId = item.parentId ? new Map(project.plan?.issues.map(issue => [issue.id, issue])) : undefined;
-  return { ...fields, ...issueAgents(item), key: issueKey(project, item.id), effectiveMilestoneId: effectiveMilestone(item, byId),
+  return { ...fields, key: issueKey(project, item.id), effectiveMilestoneId: effectiveMilestone(item, byId),
     imageCount: images?.length ?? 0 };
 }
 

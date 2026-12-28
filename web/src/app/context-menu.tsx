@@ -133,6 +133,7 @@ export function ContextSurface(props: ContextSurfaceProps) {
   const cwd = () => { const current = context(); return current?.kind === "session" || current?.kind === "project" ? current.cwd : undefined; };
   const projectContext = () => { const current = context(); return current?.kind === "project" ? current : undefined; };
   const sessionContext = () => { const current = context(); return current?.kind === "session" ? current : undefined; };
+  const issueContext = () => { const current = context(); return current?.kind === "sidebar-issue" ? current : undefined; };
   const group = () => { const current = context(); return current?.kind === "group" ? current.name : undefined; };
   const messageTarget = () => { const current = context(); return current?.kind === "message" ? current.target : undefined; };
   const issueSource = () => { const current = context(); return current?.kind === "message" && current.source; };
@@ -261,6 +262,10 @@ export function ContextSurface(props: ContextSurfaceProps) {
           <CopyMenuItem label="Copy session ID" copy={() => run("copy-id")} />
           <CopyMenuItem label="Copy workspace path" icon="folder" disabled={!cwd()} copy={() => run("copy-path")} />
         </Show>
+        <Show when={issueContext()}>{issue => <>
+          <ContextMenu.Item class="context-item" disabled={!issue().canMoveUp} onSelect={() => run("issue-move-up")}><Icon name="arrow-up" />Move issue up</ContextMenu.Item>
+          <ContextMenu.Item class="context-item" disabled={!issue().canMoveDown} onSelect={() => run("issue-move-down")}><Icon name="arrow-down" />Move issue down</ContextMenu.Item>
+        </>}</Show>
         <Show when={projectContext()}>{project => <>
           <ProjectColorMenu projectId={projectKey(project().machineId, project().cwd)} run={run} />
           <Show when={project().canMoveUp || project().canMoveDown}>

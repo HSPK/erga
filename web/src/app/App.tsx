@@ -230,7 +230,7 @@ export function App() {
               placeholder={issueMode() ? "Search issues" : "Search"} value={issueMode() ? view.issueSidebar.query : view.sessionQuery}>
               <Button id="filter-toggle" class="button icon-button" aria-label={filterCount() ? `${filterLabel()} (${filterCount()} active)` : filterLabel()}
                 aria-expanded={view.filtersOpen} aria-haspopup="dialog" aria-controls="registry-options"
-                data-active={Boolean(filterCount()) || (issueMode() ? view.issueSidebar.sort !== "Priority" : view.registry.sort === "updated")}><Icon name="filter-lines" /></Button>
+                data-active={Boolean(filterCount()) || (issueMode() ? view.issueSidebar.sort !== "Manual" : view.registry.sort === "updated")}><Icon name="filter-lines" /></Button>
             </InventoryToolbar>
             <div id="session-browser" class="session-browser">
               <SessionFilters onChange={callbacks.setSessionFilter} labels={issues.labels()} />

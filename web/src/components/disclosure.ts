@@ -16,7 +16,7 @@ export function cancelDisclosure(body: HTMLElement) {
 
 // In-flow sections resize between measurements. Floating surfaces only fade.
 export function animateDisclosure(body: HTMLElement, open: boolean, options: {
-  resize?: () => void; immediate?: boolean; settled?: () => void;
+  resize?: () => void; immediate?: boolean; settled?: () => void; collapseGap?: number;
 }) {
   const { resize, immediate, settled } = options;
   if (immediate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -28,7 +28,7 @@ export function animateDisclosure(body: HTMLElement, open: boolean, options: {
 
   // Start a reversal from the current frame, not the previous destination.
   const style = getComputedStyle(body);
-  const closed = resize ? { height: "0px", opacity: "0", marginTop: "0px", marginBottom: "0px" } : { opacity: "0" };
+  const closed = resize ? { height: "0px", opacity: "0", marginTop: "0px", marginBottom: `${-(options.collapseGap || 0)}px` } : { opacity: "0" };
   const frame = () => resize ? {
     height: `${body.getBoundingClientRect().height}px`, opacity: style.opacity,
     marginTop: style.marginTop, marginBottom: style.marginBottom,

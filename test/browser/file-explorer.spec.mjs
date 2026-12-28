@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { utils, write } from "@e965/xlsx";
-import { strToU8, zipSync } from "fflate";
+import { strToU8, unzipSync, zipSync } from "fflate";
 import { packTar } from "modern-tar";
 import SevenZip from "7z-wasm";
 import { expandSessionProjects, setPageHidden } from "./fixtures.mjs";
@@ -523,6 +523,50 @@ test("one left click dismisses the file menu and activates the same or another r
   await file.click({ position: { x: 8, y: 12 } });
   await expect(menu).toBeHidden();
   await expect(page.getByLabel("File source", { exact: true })).toContainText("Nested file preview");
+});
+
+for (const width of [1440, 390]) test.describe(`folder download at ${width}px`, () => {
+  const phone = width === 390;
+  test.use({ viewport: { width, height: 844 }, hasTouch: phone, isMobile: phone });
+  test("downloads the chosen collapsed folder as a ZIP in Machines and session Files", async ({ page, request }, info) => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, { headers, data: { operation: "info" } })).json();
+    await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch: { cwd: root } } });
+    await login(page);
+    const downloadFolder = async (tree, scope) => {
+      const row = tree.getByRole("treeitem", { name: "src", exact: true });
+      await expect(row).toHaveAttribute("aria-expanded", "false");
+      if (phone) {
+        const box = await row.boundingBox();
+        const touch = await page.context().newCDPSession(page);
+        try {
+          await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 30, y: box.y + box.height / 2 }] });
+          await expect(page.getByRole("menu", { name: "Folder actions" })).toBeVisible();
+          await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        } finally { await touch.detach(); }
+      } else await row.click({ button: "right" });
+      const item = page.getByRole("menuitem", { name: "Download", exact: true });
+      await expect(item).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: info.outputPath(`${scope}-download.png`), fullPage: true });
+      const [download] = await Promise.all([page.waitForEvent("download"), phone ? item.tap() : item.click()]);
+      expect(download.suggestedFilename()).toBe("src.zip");
+      const entries = unzipSync(await readFile(await download.path()));
+      expect(Buffer.from(entries["src/note.txt"]).toString()).toBe("Nested file preview");
+      expect(Buffer.from(entries["src/nested/deeper/leaf.txt"]).toString()).toBe("Deep file preview");
+      expect(entries["README.txt"]).toBeUndefined();
+      await expect(row).toHaveAttribute("aria-expanded", "false");
+      return new URL(download.url());
+    };
+    if (!phone) await page.getByRole("treeitem", { name: "README.txt", exact: true }).click();
+    const url = await downloadFolder(page.getByRole("tree", { name: "Files", exact: true }), "machine");
+    if (!phone) await expect(page.getByLabel("File source", { exact: true })).toContainText("Machine workspace fixture");
+    expect((await request.get(url.href)).status()).toBe(401);
+    url.searchParams.set("revision", "stale");
+    expect((await page.request.get(url.href)).status()).toBe(409);
+    const session = await openSessionFiles(page);
+    await downloadFolder(session.getByRole("tree", { name: "Files", exact: true }), "session");
+    await expect(page.locator("#message")).toHaveValue("Preserved during file browsing");
+  });
 });
 
 test("right-click downloads the original multi-chunk file without changing the open preview", async ({ page, request }) => {

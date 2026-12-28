@@ -92,6 +92,7 @@ export class PageState {
     setView("openIssueWindows", this.saved?.openIssueWindows ?? []);
     this.progress = this.progressStorage.read(scope);
     setView("issueSidebar", this.saved?.issueSidebar ?? { active: this.progress?.issueSidebarActive ?? false });
+    if (!this.saved?.issueOrders && view.issueSidebar.sort === "Priority") setView("issueSidebar", "sort", "Manual");
     // A restored tab can differ from the last choice made in another tab.
     if (this.progress) this.progress.issueSidebarActive = view.issueSidebar.active;
     setView("issueWindow", this.progress?.issueWindow ?? { width: null, height: null });
@@ -101,6 +102,7 @@ export class PageState {
     setView("expandedProjects", [...restoredExpanded]);
     setView("projectOrder", [...(this.progress?.projectOrder ?? this.saved?.projectOrder ?? [])]);
     setView("sessionOrder", [...(this.progress?.sessionOrder ?? this.saved?.sessionOrder ?? [])]);
+    setView("issueOrders", [...(this.progress?.issueOrders ?? this.saved?.issueOrders ?? [])]);
     this.options.state.recentSessions = this.saved?.recentSessions ?? [];
     restoreSessionFileStates(this.progress?.sessionFileStates ?? this.saved?.sessionFileStates ?? []);
     const panels = this.progress?.sessionPanelStates ?? this.saved?.sessionPanelStates;
@@ -202,7 +204,7 @@ export class PageState {
       issueSidebarActive: snapshot.issueSidebar?.active,
       issueWindow: { ...view.issueWindow },
       expandedProjects: snapshot.expandedProjects,
-      projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder,
+      projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder, issueOrders: snapshot.issueOrders,
       sessionFileStates: snapshot.sessionFileStates, sessionPanelStates: snapshot.sessionPanelStates };
     this.progressStorage.write(mergeReadingState(this.progress, this.progressStorage.read(this.scope), progress));
     this.progress = progress;
@@ -219,7 +221,10 @@ export class PageState {
     restoreBrowsers();
     projectNavigation.clear();
     this.options.sessionTools.restorePanels([]);
-    if (!preserve) { setView("expandedProjects", []); setView("projectOrder", []); setView("sessionOrder", []); this.storage.clear(); this.progressStorage.clear(); }
+    if (!preserve) {
+      setView({ expandedProjects: [], projectOrder: [], sessionOrder: [], issueOrders: [] });
+      this.storage.clear(); this.progressStorage.clear();
+    }
   }
   private capture(scope: string): SavedPageState {
     const { state, ui, input, layout, timeline } = this.options;
@@ -263,6 +268,7 @@ export class PageState {
       sidebarGroups: { ...view.sidebarGroups },
       selectedMachine: view.selectedMachine, selectedAccount: view.selectedAccount,
       filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],
+      issueOrders: [...view.issueOrders],
       sidebarWidth: layout.sidebarWidth, composerHeight: layout.composer.manualHeight,
       theme: theme === "light" || theme === "dark" ? theme : null,
       query: view.sessionQuery, issueSidebar: { ...view.issueSidebar }, machine: state.machineFilter, tag: state.tagFilter, status: state.status,

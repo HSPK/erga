@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { issueKey, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
@@ -90,28 +90,24 @@ export function SessionIssues(props: Props) {
       lastRead = lastRead.then(read);
     });
   });
-  const issues = createMemo<IssueLink[]>(previous => {
+  const link = createMemo<IssueLink | undefined>(previous => {
     const current = loaded();
-    if (!current || current.source !== source()) return [];
+    if (!current || current.source !== source()) return;
     const session = current.source;
-    const links: IssueLink[] = [];
-    for (const issue of current.project?.plan?.issues ?? []) {
-      if (!issue.sessionIds.includes(session.id)) continue;
-      const row = previous[links.length];
-      links.push(row?.session === session && row.id === issue.id && row.title === issue.title
-        ? row : { session, id: issue.id, title: issue.title });
-    }
-    return links;
-  }, []);
-  return <Show when={issues().length || failed()}>
-    <div><dt>Issues</dt><dd>
-      <For each={issues()}>{({ session, id, title }) =>
+    const issue = current.project?.plan?.issues.find(item => item.sessionIds.includes(session.id));
+    if (!issue) return;
+    return previous?.session === session && previous.id === issue.id && previous.title === issue.title
+      ? previous : { session, id: issue.id, title: issue.title };
+  });
+  return <Show when={link() || failed()}>
+    <div><dt>Issue</dt><dd>
+      <Show keyed when={link()}>{({ session, id, title }) =>
         <Button class="button text-button compact session-issue" onClick={() => {
           if (source() !== session) return;
           closeDialog("inspector-dialog");
           props.actions().openProject(projectKey(session.machineId, session.cwd), id);
         }}>{issueKey(session, id)} {title}</Button>
-      }</For>
+      }</Show>
       <Show when={failed()}><Button class="button text-button compact" onClick={() => setRetry(value => value + 1)}>Retry issues</Button></Show>
     </dd></div>
   </Show>;

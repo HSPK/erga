@@ -143,18 +143,14 @@ export function CreateIssue(props: {
     }
     return [...values];
   }, [], { equals: sameOrder });
+  const occupied = createMemo(() => new Set(issues().flatMap(item => item.sessionIds)));
   const sessions = createMemo(() => {
     const id = destination();
-    if (sessionOpen()) return sortByHistory(view.inventorySessions.filter(row => key(row) === id)).map(sessionChoice);
-    const selected = draft.sessionIds;
-    if (!selected.length) return [];
-    if (selected.length === 1) {
-      const sessionId = selected[0];
-      const session = view.inventorySessions.find(row => row.id === sessionId && key(row) === id);
-      return session ? [sessionChoice(session)] : [];
-    }
-    const ids = new Set(selected);
-    return view.inventorySessions.filter(row => ids.has(row.id) && key(row) === id).map(sessionChoice);
+    if (sessionOpen()) return sortByHistory(view.inventorySessions.filter(row => key(row) === id && !occupied().has(row.id))).map(sessionChoice);
+    const selected = draft.sessionIds[0];
+    if (!selected || occupied().has(selected)) return [];
+    const session = view.inventorySessions.find(row => row.id === selected && key(row) === id);
+    return session ? [sessionChoice(session)] : [];
   });
   const missingSession = createMemo(() => draft.sessionIds.some(id => !sessions().some(row => row.value === id)));
   const sourceCurrent = createMemo(() => !props.current || props.current());
@@ -162,7 +158,7 @@ export function CreateIssue(props: {
     if (!sourceCurrent()) return "The source session changed.";
     if (!destinationProject()) return "This project is no longer available.";
     if (labels().length > 20 || labels().some(label => label.length > 40)) return "Use up to 20 labels of at most 40 characters each.";
-    if (missingSession()) return "The linked session is no longer in this project.";
+    if (missingSession()) return "The selected session is unavailable or already assigned.";
     return error();
   });
   const editor = () => local() ?? props.request.planFor(destination());

@@ -6,7 +6,7 @@ import { isNativeAdapter } from "../sessions/session-visibility.js";
 import { projectKey, projectPath } from "../protocol/favorites.js";
 import { issueInfo, projectOverview, type ProjectRead } from "../protocol/project-context.js";
 import {
-  changeIssueSession, effectiveMilestone, emptyProjectPlan, issueKey, issueLead, issuePriorities, issueStatuses, milestoneProgress,
+  changeIssueSession, effectiveMilestone, emptyProjectPlan, issueKey, issueSession, issuePriorities, issueStatuses, milestoneProgress,
   projectHealth, projectStatuses, recordActivity, recordIssueUpdate, removeIssue, removeMilestone,
   type Project, type ProjectIssue, type ProjectMilestone, type ProjectPlan, type ProjectTarget,
 } from "../protocol/projects.js";
@@ -20,7 +20,7 @@ interface Options extends ClientOptions {
   title?: string; description?: string; summary?: string; targetDate?: string; position?: number; progress?: number;
   priority?: ProjectIssue["priority"]; health?: ProjectPlan["health"] | "none";
   milestone?: string; parent?: string; labels?: string; dueDate?: string;
-  session?: string; leadSession?: string; unlinkSession?: string; blockedBy?: string; related?: string; duplicate?: string; unlink?: string;
+  session?: string; unlinkSession?: string; blockedBy?: string; related?: string; duplicate?: string; unlink?: string;
   callerSessionId?: string;
   markdown?: string; stdin?: boolean;
 }
@@ -32,17 +32,10 @@ async function projectTarget(options: Options) {
   return { machineId: options.machine ?? config.machineId, cwd: options.cwd ?? process.cwd() };
 }
 
-function sessionRole(issue: ProjectIssue, caller?: string) {
-  if (!caller || !issue.sessionIds.includes(caller)) return;
-  return caller === issueLead(issue) ? "lead" : "collaborator";
-}
-
-function cliIssue(issue: ProjectIssue & { collaboratorSessionIds?: string[] }) {
+function cliIssue({ sessionIds: [session], ...issue }: ProjectIssue) {
   return {
     ...issue,
-    sessionIds: issue.sessionIds.map(id => shortId(id)),
-    ...(issue.leadSessionId && { leadSessionId: shortId(issue.leadSessionId) }),
-    ...(issue.collaboratorSessionIds && { collaboratorSessionIds: issue.collaboratorSessionIds.map(id => shortId(id)) }),
+    sessionId: session && shortId(session),
     // Older CLI handoffs recorded the internal key in the change label.
     activity: issue.activity.map(entry => entry.kind !== "change" ? entry : {
       ...entry, text: entry.text.replace(/(lead to )([^,\s:]+:(?:extension|claude|codex):[^,\s]+)/g, (_, label, id) => label + shortId(id)),
@@ -51,8 +44,8 @@ function cliIssue(issue: ProjectIssue & { collaboratorSessionIds?: string[] }) {
 }
 
 function checkIssueOwner(issue: ProjectIssue, options: Options) {
-  if (sessionRole(issue, options.callerSessionId) === "collaborator") {
-    throw new Error("This session is a collaborator. Report results with `erga issue comment`; the lead manages the issue.");
+  if (options.callerSessionId && issueSession(issue) && issueSession(issue) !== options.callerSessionId) {
+    throw new Error("This issue is assigned to another session. Report results with `erga issue comment`.");
   }
 }
 
@@ -89,8 +82,12 @@ function editIssue(project: Project, item: ProjectIssue, options: Options & { st
   if (options.dueDate !== undefined) next.dueDate = options.dueDate || undefined;
   if (options.parent !== undefined) next.parentId = options.parent ? findIssue(project, options.parent).id : undefined;
   if (options.milestone !== undefined) next.milestoneId = options.milestone ? milestone(project.plan!, options.milestone).id : undefined;
-  if (options.session !== undefined) next = changeIssueSession(next, "link", options.session);
-  if (options.leadSession !== undefined) next = changeIssueSession(next, "lead", options.leadSession);
+  if (options.session !== undefined) {
+    if (options.unlinkSession !== undefined) throw new Error("Unlink the current session in a separate update first.");
+    const owner = project.plan?.issues.find(issue => issueSession(issue) === options.session && issue.id !== item.id);
+    if (owner) throw new Error(`Session already assigned to ${issueKey(project, owner.id)}. Choose an unassigned session.`);
+    next = changeIssueSession(next, "link", options.session);
+  }
   if (options.unlinkSession !== undefined) next = changeIssueSession(next, "unlink", options.unlinkSession);
   for (const [id, type] of [[options.blockedBy, "Blocked by"], [options.related, "Related"],
     [options.duplicate, "Duplicate"], [options.unlink, undefined]] as const) {
@@ -142,7 +139,8 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       const { result, ...identity } = await client.readProject({ ...target, query: query(...command.processedArgs) });
       const { kind, ...fields } = result;
       const data = result.kind === "overview" ? { ...result.project, latestUpdate: result.latestUpdate }
-        : result.kind === "issue" ? { ...fields, issue: cliIssue(result.issue), sessionRole: sessionRole(result.issue, options.callerSessionId) } : fields;
+        : result.kind === "issue" ? { ...fields, issue: cliIssue(result.issue),
+          assignedToCurrentSession: options.callerSessionId && issueSession(result.issue) === options.callerSessionId } : fields;
       display(command.description(), { ...identity, ...data }, options.json);
     });
   }
@@ -166,7 +164,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (options.revision !== undefined && options.revision !== project.revision) {
         throw new Error(`Project changed (revision ${project.revision}). Read it again before editing.`);
       }
-      const sessionOptions = ["session", "leadSession", "unlinkSession"] as const;
+      const sessionOptions = ["session", "unlinkSession"] as const;
       if (sessionOptions.some(key => options[key] !== undefined)) {
         const ids = new Set((await client.sessions()).map(row => row.id));
         // A linked session may no longer be in inventory but must still be removable.
@@ -292,9 +290,9 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (options.status && item.status !== options.status || options.milestone && milestoneId !== options.milestone ||
           options.session !== undefined && !item.sessionIds.includes(options.session)) return [];
       const { id, title, status, priority, labels, parentId, dueDate } = item;
-      const lead = issueLead(item);
+      const session = issueSession(item);
       return [{ id, key: issueKey(project, id), title, status, priority, labels, parentId, milestoneId, dueDate,
-        leadSessionId: lead && shortId(lead) }];
+        sessionId: session && shortId(session) }];
     });
     return { issues: rows };
   });
@@ -304,12 +302,11 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
   for (const create of [true, false]) {
     const command = create ? issues.command("create <title>").description("Create issue")
       : issues.command("update <issue>").description("Update issue").option("--title <title>", "New title")
-        .option("--lead-session <id>", "Transfer responsibility to a linked session by 8-character ID")
         .option("--unlink-session <id>", "Unlink a session by 8-character ID").option("--unlink <issue>", "Remove this issue relation");
     edit(command.addOption(status()).addOption(priority()).option("--description <markdown>", "Issue description")
       .option("--labels <list>", "Replace comma-separated labels (empty clears)")
       .option("--milestone <id>", "Milestone ID (empty inherits)").option("--parent <issue>", "Parent issue (empty clears)")
-      .option("--due-date <date>", "Due YYYY-MM-DD (empty clears)").option("--session <id>", "Link by 8-character session ID (first is lead, others collaborate)")
+      .option("--due-date <date>", "Due YYYY-MM-DD (empty clears)").option("--session <id>", "Assign one available session by 8-character ID")
       .option("--blocked-by <issue>", "Set a blocker").option("--related <issue>", "Link a related issue")
       .option("--duplicate <issue>", "Mark as duplicate of another issue"), (project, options, arg) => {
       const plan = project.plan ??= emptyProjectPlan();
@@ -321,8 +318,7 @@ export function registerProjectCommands(program: Command, clientFor: ClientFacto
       if (!create && !changed.length) throw new Error("No issue properties changed");
       if (create) plan.issues.push(recordActivity(next, "Created issue"));
       else plan.issues[plan.issues.indexOf(original)] = recordIssueUpdate(next, changed, {
-        leadSessionId: next.leadSessionId ? `lead to ${shortId(next.leadSessionId)}` : "lead removed",
-        sessionIds: options.unlinkSession ? "session links" : "linked sessions",
+        sessionIds: options.unlinkSession ? `unlinked session ${shortId(options.unlinkSession)}` : `assigned session ${options.session && shortId(options.session)}`,
       });
       return detail(String(next.id));
     });

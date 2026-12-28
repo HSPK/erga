@@ -1,7 +1,7 @@
 import { For, Show, batch, createMemo, createRenderEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
-import { effectiveMilestone, issueKey, issueLead, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
+import { effectiveMilestone, issueKey, issueSession, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold, InventoryRow } from "../../components/inventory.tsx";
 import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
@@ -267,7 +267,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
     const ids: string[] = [];
     if (childFold.mounted()) for (const child of subtree()) {
       if (child === initial.id) continue;
-      const id = issueLead(index().byId.get(child));
+      const id = issueSession(index().byId.get(child));
       if (id) ids.push(id);
     }
     return ids;
@@ -437,7 +437,7 @@ function IssueEditor(props: DetailProps & { initial: ProjectIssue }) {
         leadingAction={<QuickIssueStatus issue={item()} disabled={disabled()} change={(status, note) => {
           if (!disabled() && !confirming() && subtree().has(id)) changeIssueStatus(p, id, status, note);
         }} />}
-        meta={<Show when={issueLead(item())} fallback={<Icon name="unassigned" />}>{sessionId =>
+        meta={<Show when={issueSession(item())} fallback={<Icon name="unassigned" />}>{sessionId =>
           <SessionDot session={childSessions()?.get(sessionId())} />
         }</Show>}
         action={<Show when={nested().length}>

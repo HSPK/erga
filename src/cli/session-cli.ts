@@ -33,7 +33,7 @@ export function sessionArgv(program: CliCommand, args: string[]) {
       if (option) {
         if (flag === arg && option.required) {
           i++;
-          if (["--session", "--lead-session", "--unlink-session"].includes(arg)) escapeId(i);
+          if (["--session", "--unlink-session"].includes(arg)) escapeId(i);
         }
         continue;
       }

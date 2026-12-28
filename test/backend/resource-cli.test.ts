@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { unzipSync } from "fflate";
 import { initialize } from "../../dist/shared/config.js";
 import { shortId } from "../../dist/shared/short-id.js";
 import { ErgaClient } from "../../dist/client.js";
@@ -82,7 +83,12 @@ async function fixture(context: TestContext, projectAlias?: string) {
           case "herdr-workspaces": result = { operation: query.operation, session: query.session, running: true, spaces: [{ id: "w1", name: "One" }] }; break;
           case "info": result = { operation: query.operation, root: "/fixture", shell: "/bin/sh", hostname: "fixture-host",
             platform: "linux", arch: "x64", uptimeSeconds: 1, terminalLimit: 8, terminals: [] }; break;
-          case "directory": result = { operation: query.operation, root: "/fixture", path: "/fixture", parent: "/",
+          case "file-stat": result = { operation: query.operation, path: query.path, revision: "folder-rev" }; break;
+          case "directory": result = query.trackRevision ? {
+            operation: query.operation, root: "/fixture", path: "/fixture", parent: "/", revision: "dir", signature: "folder-rev",
+            total: 1, offset: 0, nextOffset: null, sort: "name", order: "asc",
+            entries: [{ name: "report", path: "/fixture/report", kind: "file", size: content.length, modified: null }],
+          } : { operation: query.operation, root: "/fixture", path: "/fixture", parent: "/",
             revision: "directory-rev", total: 0, sort: query.sort ?? "name", order: query.order ?? "asc",
             offset: query.offset, nextOffset: null, entries: [] }; break;
           case "file": case "file-document":
@@ -368,6 +374,11 @@ test("machine CLI exposes bounded directory/file/search/download/terminal operat
   assert.equal(chunks.length, 4);
   assert.ok(chunks.slice(1).every(query => query.operation === "file-serve" && query.revision === "file-rev"));
   await assert.rejects(f.cli("machine", "file", "download", f.machineId, "report", "--output", output), /EEXIST/);
+  const zip = join(f.home, "reports.zip");
+  const folder = JSON.parse(await f.cli("machine", "file", "download", f.machineId, ".", "--folder", "--output", zip, "--json"));
+  const bytes = await readFile(zip);
+  assert.equal(folder.size, bytes.length);
+  assert.deepEqual(Buffer.from(unzipSync(bytes)["fixture/report"]!), f.content);
   const terminal = JSON.parse(await f.cli("machine", "terminal", "open", f.machineId, "--cwd", "/project", "--cols", "80", "--rows", "24", "--json"));
   assert.deepEqual(f.queries.at(-1), { operation: "terminal-open", id: terminal.id, cwd: "/project", cols: 80, rows: 24 });
   await f.cli("machine", "terminal", "list", f.machineId);

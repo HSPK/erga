@@ -255,13 +255,15 @@
 .project-group:has(+ .project-group):has(> .project-sessions:not([inert])) { --project-end-gap: var(--row-gap); }
 .project-group[data-dragging="true"] { z-index: 12; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 8px 20px light-dark(rgba(15, 23, 42, .12), rgba(0, 0, 0, .42)); will-change: transform; }
 .project-group[data-dragging="true"] .project-heading { background: var(--hover); }
-.project-sessions > .inventory-row-shell[data-dragging="true"] { z-index: 12; background: var(--surface); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--line), 0 6px 16px light-dark(rgba(15, 23, 42, .12), rgba(0, 0, 0, .42)); will-change: transform; }
-.project-sessions > .inventory-row-shell[data-dragging="true"] .session-card { background: var(--hover); }
+:is(.project-sessions > .inventory-row-shell, [data-issue-order-id])[data-dragging="true"] { z-index: 12; background: var(--surface); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--line), 0 6px 16px light-dark(rgba(15, 23, 42, .12), rgba(0, 0, 0, .42)); will-change: transform; }
+.project-sessions > .inventory-row-shell[data-dragging="true"] .session-card,
+[data-issue-order-id][data-dragging="true"] > .sidebar-issue { background: var(--hover); }
 body.is-reordering-projects { user-select: none; -webkit-user-select: none; }
 body.is-reordering-projects, body.is-reordering-projects * { cursor: default; }
 body.is-reordering-projects .project-group:not([data-dragging="true"]):not(:has([data-dragging="true"])),
 body.is-reordering-projects .project-group:has([data-dragging="true"]) > .project-heading,
-body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-dragging="true"]) { pointer-events: none; }
+body.is-reordering-projects .project-sessions > .inventory-row-shell:not([data-dragging="true"]),
+body.is-reordering-projects [data-issue-order-id]:not([data-dragging="true"]) > .sidebar-issue { pointer-events: none; }
 .project-leading, .session-leading { display: grid; place-items: center; flex: 0 0 16px; width: 16px; height: 16px; }
 [data-folder-color="default"] { --folder-color: var(--muted); }
 [data-folder-color="red"] { --folder-color: light-dark(#b43d48, #ff9099); }

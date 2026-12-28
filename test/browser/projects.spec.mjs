@@ -613,7 +613,6 @@ test.describe("issues from messages on touch", () => {
     await dialog.getByRole("button", { name: "Create issue", exact: true }).tap();
     const read = async () => (await (await request.get(projectUrl, { headers })).json()).plan?.issues[0];
     await expect.poll(read).toMatchObject({ sessionIds: [], description: expect.stringContaining("Retry strategy") });
-    expect((await read()).leadSessionId).toBeUndefined();
   });
 });
 
@@ -659,7 +658,7 @@ test("explicitly linking a message issue navigates both ways without losing the 
     await expect(dialog).toBeHidden();
     await expect(composer).toBeEditable();
   } finally { held.resolve(); }
-  await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS], leadSessionId: PAYMENTS }] } });
+  await expect.poll(read).toMatchObject({ plan: { issues: [{ title: "Check retries", sessionIds: [PAYMENTS] }] } });
   await expect(page).toHaveURL(/\/i\/1$/);
   const issue = page.locator("#project-issue-dialog");
   await expect(issue.getByLabel("Issue title")).toHaveValue("Check retries");
@@ -1029,7 +1028,6 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   expect((await read()).plan.issues[1].title).toBe("Concurrent edit");
   await button("Reload issue").click();
   await expect(issue.getByLabel("Issue title")).toHaveValue("Concurrent edit");
-  await button("Manage sessions").click();
   await button("Unlink session Payments API").click();
   await saved();
   await issueAction(page, "Back to issues");
@@ -3675,7 +3673,7 @@ test.describe("project phone", () => {
     const milestone = { id: crypto.randomUUID(), title: "项目管理功能开发" };
     const issue = { id: 64, title: "issue centric 工作 flow 改进", description: "", status: "Todo", priority: "None",
       milestoneId: milestone.id, sessionIds: [PAYMENTS], activity: [], relations: [], labels: [] };
-    project.plan = { nextIssue: 65, milestones: [milestone], issues: [issue, { ...issue, id: 63, title: "Other" }], updates: [], resources: [] };
+    project.plan = { nextIssue: 65, milestones: [milestone], issues: [issue, { ...issue, id: 63, title: "Other", sessionIds: [] }], updates: [], resources: [] };
     expect((await request.put("/api/project", { headers, data: project })).ok()).toBe(true);
     const panel = await openProjectDirectory(page, cwd);
     await panel.locator(".session-card").tap();

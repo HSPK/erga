@@ -10,7 +10,7 @@ import { setImmediate as tick } from "node:timers/promises";
 import WebSocket, { WebSocketServer } from "ws";
 import { newer, updateRequest } from "../../dist/protocol/updates.js";
 import { version } from "../../dist/shared/version.js";
-import { switchRuntime } from "../../dist/updates/activate.js";
+import { switchRuntime, syncLocalSkill } from "../../dist/updates/activate.js";
 import { UpdateCoordinator } from "../../dist/updates/coordinator.js";
 import { downloadRuntime, latestRelease, parseRelease, unpackRuntime, updateArchiveName, verifiedArchive } from "../../dist/updates/release.js";
 import { manualUpdate } from "../../dist/updates/runtime.js";
@@ -195,6 +195,18 @@ test("a managed daemon updates the installed skill only after a successful healt
   assert.equal(await readFile(installed, "utf8"), previous);
   await activate(async () => { assert.equal(await readFile(installed, "utf8"), previous); });
   assert.equal(await readFile(installed, "utf8"), "updated skill");
+});
+
+test("local builds refresh tracked skills and preserve subsequent user edits", async t => {
+  const { activate, copilotHome, installed, previous } = await skillFixture(t);
+  await mkdir(join(copilotHome, "skills", "erga"), { recursive: true });
+  await writeFile(installed, previous);
+  await activate();
+  execFileSync(process.execPath, ["dist/updates/activate.js", "--sync-skill"], { env: { ...process.env, COPILOT_HOME: copilotHome } });
+  assert.equal(await readFile(installed, "utf8"), previous);
+  await writeFile(installed, `${previous}\nMy instructions`);
+  await syncLocalSkill(copilotHome);
+  assert.equal(await readFile(installed, "utf8"), `${previous}\nMy instructions`);
 });
 
 test("automatic updates leave absent, customized and linked skills alone", async t => {

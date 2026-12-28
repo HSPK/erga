@@ -4,7 +4,7 @@ import { previewFormat } from "./preview-format.ts";
 import { commandId } from "../../shared/command-id.ts";
 import { RequestFailure } from "../../shared/request.ts";
 import { machineError, type MachineActions } from "./types.ts";
-import { fileTransferUrl, relativeFilePath, type Directory, type FileEntry } from "./file-model.ts";
+import { fileName, fileTransferUrl, relativeFilePath, type Directory, type FileEntry } from "./file-model.ts";
 import { recentFileRead, type MachineFileReadCache } from "./file-read-cache.ts";
 import { fileRefreshInterval, watchFileResource } from "./file-refresh.ts";
 
@@ -322,19 +322,24 @@ export function createFileWorkspace(
     root, branches, rows, expanded, activePath, setActivePath, document, fileProblem, opening, openingPath, error, missingFolder, search, searching, capabilities, changingRoot,
     canBack: () => rootPosition() > 0, canForward: () => rootPosition() + 1 < rootHistory().length,
     toggle, open, restoreFile, changeRoot, navigateRoot, load, runSearch, cancelSearch, copy: actions.copy,
-    async download(path: string) {
+    async download(path: string, folder = false) {
       if (disposed || !enabled) return;
       const cwd = root();
       try {
-        const file = await actions.machineRequest(machineId, { operation: "file-serve", cwd, path, offset: 0, length: 0 }, capabilityController.signal);
+        const result = await actions.machineRequest(machineId, folder
+          ? { operation: "file-stat", path, directory: true }
+          : { operation: "file-serve", cwd, path, offset: 0, length: 0 }, capabilityController.signal);
         if (disposed || !enabled || root() !== cwd) return;
-        if (file.operation !== "file-serve") throw new Error("Unexpected file download response");
+        const file = folder && result.operation === "file-stat" && result.path === path
+          ? { ...result, root: path, folder: true, name: `${fileName(path) || "folder"}.zip` }
+          : !folder && result.operation === "file-serve" ? result : undefined;
+        if (!file) throw new Error("Unexpected download response");
         const link = window.document.createElement("a");
         link.href = fileTransferUrl(machineId, "download", file);
         link.download = file.name;
         link.click();
       } catch (failure) {
-        if (!disposed && enabled && root() === cwd) setError(`Could not download file: ${machineError(failure)}`);
+        if (!disposed && enabled && root() === cwd) setError(`Could not download ${folder ? "folder" : "file"}: ${machineError(failure)}`);
       }
     },
     invalidateDirectories(paths: Set<string>) {

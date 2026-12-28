@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { expandSessionProjects } from "./fixtures.mjs";
+import { expandSessionProjects, ISSUE_AGENT } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 import { chooseSessionFilter, expectDisclosure, expectMenuSpacing, openSidebar, sidebarColors } from "./panels.mjs";
 
@@ -18,6 +18,38 @@ async function login(page) {
   await openSidebar(page);
   if (await page.locator("#sessions-tab").getAttribute("aria-expanded") !== "true") await page.locator("#sessions-tab").click();
 }
+async function expectIssueExit(target, complete) {
+  await target.evaluate(branch => {
+    const next = branch.nextElementSibling;
+    const top = next.getBoundingClientRect().top;
+    window.issueExit = null;
+    const observer = new MutationObserver(() => {
+      const animation = branch.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.height));
+      if (!animation) return;
+      observer.disconnect();
+      animation.pause();
+      animation.currentTime = animation.effect.getTiming().duration / 3;
+      window.issueExit = { animation, top, midway: next.getBoundingClientRect().top,
+        opacity: Number(getComputedStyle(branch).opacity), inert: branch.inert };
+    });
+    observer.observe(branch, { attributes: true, attributeFilter: ["data-folding"] });
+  });
+  await complete();
+  const exit = await target.page().evaluate(() => {
+    if (!window.issueExit) return null;
+    const { animation, ...frame } = window.issueExit;
+    animation.finish();
+    return frame;
+  });
+  expect(exit).not.toBeNull();
+  expect(exit.inert).toBe(true);
+  expect(exit.opacity).toBeGreaterThan(0);
+  expect(exit.opacity).toBeLessThan(1);
+  expect(exit.midway).toBeLessThan(exit.top);
+  await expect(target).toHaveCount(0);
+  return exit.midway;
+}
+
 test.beforeEach(async ({ request }) => {
   const response = await request.post(`${CONTROL_URL}/reset`, { headers: { authorization: `Bearer ${TEST_TOKEN}` } });
   expect(response.ok()).toBe(true);
@@ -26,6 +58,100 @@ test.beforeEach(async ({ request }) => {
 });
 for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, () => {
   test.use({ viewport: { width, height: 850 }, isMobile: width < 820, hasTouch: width < 820 });
+  test("manual issue order moves sibling branches without opening or editing issues", async ({ page, request }, info) => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };
+    const url = `/api/project?${new URLSearchParams(target)}`;
+    const data = await (await request.get(url, { headers })).json();
+    const base = { status: "Todo", description: "", labels: [], sessionIds: [], relations: [], activity: [] };
+    const issues = [
+      { ...base, id: 1, title: "Alpha", priority: "High" },
+      { ...base, id: 2, title: "Beta shared", priority: "Medium" },
+      { ...base, id: 3, title: "Gamma shared", priority: "Low" },
+      { ...base, id: 4, parentId: 1, title: "Child one", priority: "None" },
+      { ...base, id: 5, parentId: 1, title: "Child two", priority: "None" },
+    ];
+    data.plan = { nextIssue: 6, issues, milestones: [], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    await login(page);
+    const toggle = page.locator("#filter-toggle");
+    await toggle.click();
+    await page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }).click();
+    await toggle.click();
+    const rows = page.locator("#sidebar-issues [data-issue-key]");
+    const row = id => page.locator(`#sidebar-issues [data-issue-key="PAYMENTS-${id}"]`);
+    const order = (...ids) => expect(rows).toHaveText(ids.map(id => issues[id - 1].title));
+    await order(1, 2, 3);
+    await expectDisclosure(page.locator(".sidebar-issue-fold"), page.locator("#sidebar-issues .issue-branch"), true);
+    await order(1, 5, 4, 2, 3);
+    const from = await row(1).boundingBox(), to = await row(2).boundingBox();
+    const x = from.x + 70, y = from.y + from.height / 2;
+    if (width === 390) {
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, top) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: top ? [{ x, y: top }] : [] });
+      try {
+        await touch("touchStart", y);
+        await expect(page.locator("#sidebar-issues [data-dragging=true]")).toHaveCount(1);
+        await touch("touchMove", to.y + to.height - 3);
+        await touch("touchEnd");
+      } finally { await cdp.detach(); }
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, to.y + to.height - 3, { steps: 6 });
+      await order(2, 1, 5, 4, 3);
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await order(1, 5, 4, 2, 3);
+      await row(1).click({ button: "right", position: { x: 70, y: from.height / 2 } });
+      await expect(page.getByRole("menuitem", { name: "Move issue up" })).toBeDisabled();
+      await page.getByRole("menuitem", { name: "Move issue down" }).click();
+    }
+    await order(2, 1, 5, 4, 3);
+    await expect(page.locator("#sidebar-issues [data-dragging=true]")).toHaveCount(0);
+    if (width === 1440) {
+      await row(4).hover();
+      const child = await row(4).boundingBox();
+      await page.mouse.move(x, child.y + child.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x, from.y, { steps: 6 });
+      await page.mouse.up();
+    } else await row(4).press("Alt+ArrowUp");
+    await order(2, 1, 4, 5, 3);
+    await row(4).press("Alt+ArrowUp");
+    await order(2, 1, 4, 5, 3);
+    await expect(row(4)).toBeFocused();
+    await expect(page.locator("#message")).toHaveValue("Keep this draft while filtering");
+    await page.screenshot({ path: info.outputPath("sidebar-manual-order.png"), animations: "disabled", fullPage: true });
+    await page.reload();
+    await openSidebar(page);
+    await order(2, 1, 4, 5, 3);
+    const sort = async label => {
+      await toggle.click();
+      await page.locator("#sidebar-issue-sort").click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      await toggle.click();
+    };
+    await sort("Priority");
+    await row(1).press("Alt+ArrowDown");
+    if (width === 1440) {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, to.y + to.height - 3, { steps: 6 });
+      await expect(page.locator("#sidebar-issues [data-dragging=true]")).toHaveCount(0);
+      await page.mouse.up();
+    }
+    await order(1, 5, 4, 2, 3);
+    await sort("Manual");
+    await order(2, 1, 4, 5, 3);
+    await page.locator("#session-search").fill("shared");
+    await order(2, 3);
+    await row(3).press("Alt+ArrowUp");
+    await page.locator("#session-search").clear();
+    await order(3, 1, 4, 5, 2);
+    expect((await (await request.get(url, { headers })).json()).plan.issues).toEqual(issues);
+  });
+
   test("reopening remembers the sidebar mode without carrying over the search", async ({ page, context }, info) => {
     await login(page);
     for (const mode of ["Issues", "Sessions"]) {
@@ -314,8 +440,10 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await expect(rows.nth(2)).toHaveAttribute("aria-pressed", "true");
     await expect(parentStatus).toHaveAttribute("data-value", "In review");
     await activate(childStatus);
-    await activate(page.getByRole("option", { name: "Done", exact: true }));
-    await expect(childStatus).toHaveCount(0);
+    const done = () => activate(page.getByRole("option", { name: "Done", exact: true }));
+    const midway = await expectIssueExit(group.locator('[data-issue-order-id="2"]'), done);
+    await expect(rows).toHaveText(["Test refunds", "Improve checkout", "Update copy", "Publish notes"]);
+    expect((await rows.nth(2).boundingBox()).y).toBeLessThan(midway);
     await expect(toggle).toHaveAttribute("aria-description", "2 of 3 completed");
     await expect(page).toHaveURL(/\/i\/2$/);
     await expect(page.locator("#issue-detail #issue-status")).toHaveAttribute("data-value", "Done");
@@ -326,6 +454,22 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await expect(rows.last()).toBeVisible();
     await search.fill("");
     await expect(rows.first()).toBeHidden();
+    const docsGroup = list.locator(".project-group").filter({ hasText: "Document shortcuts" });
+    await activate(docsGroup.getByRole("button", { name: "Status of Document shortcuts" }));
+    if (width === 1440) {
+      const halfway = await expectIssueExit(docsGroup, done);
+      expect((await group.boundingBox()).y).toBeLessThan(halfway);
+    } else {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await docsGroup.evaluate(el => {
+        window.folds = [];
+        new MutationObserver(changes => window.folds.push(...changes.map(change => change.attributeName)))
+          .observe(el, { attributes: true, attributeFilter: ["data-folding"] });
+      });
+      await done();
+      await expect(docsGroup).toHaveCount(0);
+      expect(await page.evaluate(() => window.folds)).toEqual([]);
+    }
   });
   test("pasting table cells into an issue title keeps the description table and saves clean text", async ({ page, context, request }, info) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -494,7 +638,8 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };
     expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: DOCS, patch: { cwd: target.cwd } } })).ok()).toBe(true);
     const data = await (await request.get(`/api/project?${new URLSearchParams(target)}`, { headers })).json();
-    const issues = [[PAYMENTS], [DOCS], [], [DOCS]].map((sessionIds, i) => ({
+    expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch: { ...ISSUE_AGENT, cwd: target.cwd } } })).ok()).toBe(true);
+    const issues = [[PAYMENTS], [DOCS], [], [ISSUE_AGENT.id]].map((sessionIds, i) => ({
       id: i + 1, title: `Task ${i + 1}`, status: "Todo", priority: "None",
       description: "", labels: [], sessionIds, relations: [], activity: [],
     }));
@@ -526,14 +671,14 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await open(4);
     await expect(page.locator(".issue-session-crumb")).toHaveAttribute("data-number", "4");
     await expect(page.locator(".issue-session-crumb")).toHaveText("Task 4");
-    await expect(page.locator("#message")).toHaveValue("Second draft");
+    await expect(page.locator("#message")).toHaveValue("");
+    await page.locator("#message").fill("Fourth draft");
     if (width === 1440) {
       await page.locator("#sidebar-issues").evaluate(list => {
         for (const id of [1, 2, 1, 4]) list.querySelector(`[data-issue-key="PAYMENTS-${id}"]`).click();
       });
       await expect(page.locator(".issue-session-crumb")).toHaveAttribute("data-number", "4");
-      await expect(page.locator("#events")).toContainText("Documentation build");
-      await expect(page.locator("#message")).toHaveValue("Second draft");
+      await expect(page.locator("#message")).toHaveValue("Fourth draft");
       const url = `/api/project?${new URLSearchParams(target)}`;
       const updated = await (await request.get(url, { headers })).json();
       updated.plan.issues[3].title = "Renamed during chat";
@@ -545,7 +690,7 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       await expect(page.locator('[data-issue-key="PAYMENTS-4"]')).toHaveText("Renamed during chat");
       await expect(page.locator(".issue-session-crumb")).toHaveText("Renamed during chat");
       expect(reads).toHaveLength(1);
-      await expect(page.locator("#message")).toHaveValue("Second draft");
+      await expect(page.locator("#message")).toHaveValue("Fourth draft");
     }
     const url = `/api/project?${new URLSearchParams(target)}`;
     const nested = await (await request.get(url, { headers })).json();
@@ -583,7 +728,8 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id, patch: { cwd: root } } })).ok()).toBe(true);
     }
     const data = await (await request.get(`/api/project?${new URLSearchParams({ machineId: MACHINE, cwd: root })}`, { headers })).json();
-    const issues = [PAYMENTS, DOCS, PAYMENTS].map((id, i) => ({
+    expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch: { ...ISSUE_AGENT, cwd: root } } })).ok()).toBe(true);
+    const issues = [PAYMENTS, DOCS, ISSUE_AGENT.id].map((id, i) => ({
       id: i + 1, title: `Task ${i + 1}`, status: "Todo", priority: "None",
       description: "", labels: [], sessionIds: [id], relations: [], activity: [],
     }));

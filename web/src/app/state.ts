@@ -151,6 +151,7 @@ export interface UIState {
   projectColors: Record<string, Pick<ProjectColor, "revision" | "color" | "icon">>;
   projectAppearanceEdits: Record<string, Partial<Pick<ProjectColor, "color" | "icon">> | undefined>;
   sessionOrder: string[];
+  issueOrders: [string, number[]][];
   favoriteBusy: string[];
   contextOpen: boolean;
   filtersOpen: boolean;
@@ -208,6 +209,7 @@ function initialView(): UIState { return {
   projectColors: {},
   projectAppearanceEdits: {},
   sessionOrder: [],
+  issueOrders: [],
   favoriteBusy: [],
   contextOpen: false,
   filtersOpen: false,
@@ -215,7 +217,7 @@ function initialView(): UIState { return {
   sessionScroll: 0,
   searchingIssues: false,
   issueSidebar: { active: false, query: "", scroll: 0, collapsed: [], expandedIssues: [],
-    status: "Open", priority: "All", label: "", machine: "all", sort: "Priority" },
+    status: "Open", priority: "All", label: "", machine: "all", sort: "Manual" },
   composerPanel: "",
   usagePage: "summary",
   sessionPanel: "",

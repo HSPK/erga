@@ -8,6 +8,7 @@ import type { StoreAccess } from "../storage/store-protocol.js";
 // Hold only launch identities. A page change must not cancel the registration listener.
 export class IssueLaunches {
   private readonly pending = new Map<string, () => void>();
+  private readonly starting = new Set<string>();
   private closed = false;
 
   constructor(private readonly store: StoreAccess) {}
@@ -21,20 +22,24 @@ export class IssueLaunches {
     const sessionId = sessionKey(machineId, "extension", query.id);
     if (this.closed || this.pending.size >= 100) throw new HttpError(429, "Too many pending issue launches");
     if (this.pending.has(sessionId) || this.store.getSession(sessionId)) throw new HttpError(409, "Session already exists");
+    const key = projectKey(machineId, cwd);
+    const assignment = `${key}:${issueId}`;
+    if (this.starting.has(assignment)) throw new HttpError(409, "Issue session already starting");
 
     let timer: NodeJS.Timeout | undefined, unsubscribe: (() => void) | undefined;
     const release = () => {
       clearTimeout(timer);
       unsubscribe?.();
       this.pending.delete(sessionId);
+      this.starting.delete(assignment);
     };
     this.pending.set(sessionId, release);
+    this.starting.add(assignment);
     try {
       const source = await this.store.readProject({ ...target.data, query: { kind: "issue", issue } });
-      if (this.closed || source?.result.kind !== "issue" || source.result.issue.sessionIds.length >= 64)
+      if (this.closed || source?.result.kind !== "issue" || source.result.issue.sessionIds.length)
         throw new HttpError(409, "Issue unavailable for a new session");
       const reply = await launch(machineId, query);
-      const key = projectKey(machineId, cwd);
       if (this.closed || reply.operation !== "session-open" || reply.id !== query.id || reply.nativeSessionId !== query.id ||
           reply.launcher !== query.launcher || projectKey(machineId, reply.cwd) !== key)
         throw new HttpError(502, "Issue launch receipt did not match the requested session");

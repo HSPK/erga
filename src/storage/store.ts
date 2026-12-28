@@ -21,7 +21,7 @@ import { inventoryAliasKey, inventoryAliasSchema, inventoryAliasesSchema, type I
 import { projectColorMutationSchema, projectColorSchema, projectColorsSchema, type ProjectColorMutation } from "../protocol/project-colors.js";
 import { readMarkerSchema, type ReadMarkerMutation } from "../protocol/read-markers.js";
 import { inboxEntry, inboxItem, type InboxEntry, type InboxPage, type InboxQuery, type InboxChange } from "../protocol/inbox.js";
-import { changeIssueSession, issueLead, issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
+import { changeIssueSession, issueSession, issueSessionLinkSchema, projectSchema, projectTargetSchema, recordActivity, type IssueSessionLink, type Project, type ProjectTarget } from "../protocol/projects.js";
 import type { ProjectRead } from "../protocol/project-context.js";
 import { mergeProject, type ProjectPatch, type ProjectView } from "../protocol/project-changes.js";
 import { ProjectRecords, projectTables } from "./project-records.js";
@@ -287,6 +287,7 @@ export class BridgeStore {
       DROP TABLE IF EXISTS focus_receipts;
       DROP TABLE IF EXISTS focus_state;
     `);
+    ProjectRecords.migrateAssignments(this.db);
     if (!this.db.prepare("PRAGMA table_info(project_colors)").all().some(column => column.name === "icon")) {
       this.db.exec("ALTER TABLE project_colors ADD COLUMN icon TEXT NOT NULL DEFAULT 'cube'");
     }
@@ -486,9 +487,8 @@ export class BridgeStore {
     const plan = project.plan, issue = plan?.issues.find(item => item.id === issueId);
     if (!plan || !issue) return undefined;
     if (issue.sessionIds.includes(sessionId)) return { revision: project.revision, changed: false };
-    if (issue.sessionIds.length >= 64) return undefined;
-    const linked = recordActivity(changeIssueSession(issue, "link", sessionId),
-      issueLead(issue) ? "Started collaborator session" : "Started lead session");
+    if (issueSession(issue) || plan.issues.some(item => issueSession(item) === sessionId)) return undefined;
+    const linked = recordActivity(changeIssueSession(issue, "link", sessionId), "Started agent session");
     const saved = this.saveProject({ ...project, plan: { ...plan, issues: plan.issues.map(item => item === issue ? linked : item) } }, project,
       { issues: [{ ...linked, activity: [] }], append: [{ id: issueId, entries: linked.activity.slice(-1) }] });
     return saved && { revision: saved.revision, changed: true };
@@ -554,24 +554,16 @@ export class BridgeStore {
     const cursor = previous.plan?.nextIssue ?? 1;
     if (previous.plan && (!next.plan || next.plan.nextIssue < cursor)) return undefined;
     const known = new Map(previous.plan?.issues.map(item => [item.id, item]));
-    const checked = new Set<string>();
     for (const issue of next.plan?.issues ?? []) {
       const prior = known.get(issue.id);
       if (!prior && issue.id < cursor) return undefined;
-      const priorLead = issueLead(prior);
-      // A client omitting the lead must not transfer ownership by reordering or appending links.
-      if (!issue.leadSessionId && issue.sessionIds.length) {
-        const lead = priorLead ?? issueLead(issue)!;
-        if (!issue.sessionIds.includes(lead)) return undefined;
-        issue.leadSessionId = lead;
-      }
-      for (const id of issue.sessionIds) {
-        const promoted = id === issue.leadSessionId && id !== priorLead;
-        if (checked.has(id) || !promoted && prior?.sessionIds.includes(id)) continue;
-        const session = this.getSession(id);
-        if (!session || !isNativeAdapter(session.adapter) || projectKey(session.machineId, session.cwd) !== key) return undefined;
-        checked.add(id);
-      }
+      const id = issueSession(issue);
+      if (!id || id === issueSession(prior)) continue;
+      // Require a committed unlink, even for full-plan edits or a session that changed cwd.
+      if (issueSession(prior) || this.statement(`SELECT 1 FROM project_records
+        WHERE kind='issues' AND json_extract(body,'$.sessionIds[0]')=?`).get(id)) return undefined;
+      const session = this.getSession(id);
+      if (!session || !isNativeAdapter(session.adapter) || projectKey(session.machineId, session.cwd) !== key) return undefined;
     }
     if (!new ProjectRecords(this.db, next).save(next, previous, patch)) return undefined;
     this.changed({ type: "projects" });

@@ -51,6 +51,16 @@ const milestoneSpec: SortableSpec = {
   reorder: reorderIds,
 };
 
+const issueSpec: SortableSpec = {
+  ...sessionSpec,
+  selector: ":scope > [data-issue-order-id]",
+  attr: "data-issue-order-id",
+  keyOf: el => el.dataset.issueOrderId,
+  anchorHalf: el => (el.firstElementChild?.clientHeight ?? el.offsetHeight) / 2,
+  threshold: sibling => sibling.offsetTop + (sibling.firstElementChild?.clientHeight ?? sibling.offsetHeight) / 2,
+  reorder: (visible, saved, source, target, position) => reorderIds(visible, saved, source, target, position, 2000),
+};
+
 function sortableElements(container: HTMLElement, spec: SortableSpec) {
   return Array.from(container.querySelectorAll<HTMLElement>(spec.selector));
 }
@@ -109,6 +119,10 @@ export function animateProjectFlip(list: HTMLElement | null, commit: () => void,
 /** Smoothly animate sibling session rows within a project from their previous tops to their new slots. */
 export function animateSessionFlip(container: HTMLElement | null, commit: () => void, skipId?: string) {
   animateFlip(container, sessionSpec, commit, skipId);
+}
+
+export function animateIssueFlip(container: HTMLElement, commit: () => void) {
+  animateFlip(container, issueSpec, commit);
 }
 
 export interface ProjectDragOptions {
@@ -347,6 +361,10 @@ function startSortableDrag(
 
 export function startMilestoneDrag(options: ProjectDragOptions) {
   return startSortableDrag(options.list, milestoneSpec, options);
+}
+
+export function startIssueDrag(options: ProjectDragOptions) {
+  return startSortableDrag(options.list, issueSpec, options);
 }
 
 /** Pointer-driven live sortable drag for project groups with 0ms cursor tracking and FLIP glide. */
