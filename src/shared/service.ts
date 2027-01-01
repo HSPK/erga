@@ -35,10 +35,16 @@ export function listen(server: Server, host: string, port: number): Promise<void
   });
 }
 
-/** Release idle connections before waiting for the server to close. */
+/** Drain active replies, but don't let unused browser preconnects block a restart. */
 export function closeServer(server: Server): Promise<void> {
-  server.closeIdleConnections();
-  return new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  return new Promise((resolve, reject) => {
+    server.close(error => {
+      clearTimeout(deadline);
+      if (error) reject(error);
+      else resolve();
+    });
+    const deadline = setTimeout(() => server.closeAllConnections(), 5000).unref();
+  });
 }
 
 /** Require explicit remote-listen approval and a strong service credential. */

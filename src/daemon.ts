@@ -563,8 +563,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
         type: "snapshot" as const, machineId: options.machineId, hostname: hostname(), receiptAcknowledgements: true as const,
         abrVersion: version, stopCheck: true as const,
         historyCapabilities: { userNavigation: true as const, images: true as const },
-        ...(workspace && allowAgentSettings ? { agentSettings: true as const, agentLaunch: true as const } : {}),
-        ...(previews ? { browserPreview: true as const } : {}),
+        ...(workspace && allowAgentSettings ? { agentSettings: true as const, agentLaunch: true as const, agentLogin: true as const } : {}),
+        ...(previews ? { browserPreview: true as const, lanPreview: true as const } : {}),
         ...(workspace ? { workspace: true as const, workspaceVersion: 2 as const, terminalStream: true as const, fileTools: true as const, fileUploads: true as const, gitDiff: true as const, fileRevisions: true as const, backgroundSessions: true as const, forkSessions: true as const, sessionLaunchInfo: true as const } : {}),
         sessions: [] as Session[],
       };
@@ -634,6 +634,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningServic
           const target = { type: "machine-workspace-result" as const, requestId: message.requestId, machineId: options.machineId };
           void Promise.resolve().then(async () => {
             if (!workspace || stopping) throw new HttpError(409, "Machine workspace is not enabled");
+            if (message.query.operation === "agent-login" && !allowAgentSettings) throw new HttpError(403, "Sign-in requires HTTPS or loopback.");
             const data = await workspace.run(message.query);
             if (socket === upstream && !stopping) sendWire(socket, { ...target, result: { status: "ok", data } });
           }).catch((error: unknown) => {

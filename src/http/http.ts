@@ -226,6 +226,11 @@ export function createHttpService(options: HttpOptions): Server {
   const webAuth = options.web ? options.webAuth ?? new WebAuth(options.token, options.store) : undefined;
   const redact = webAuth ? (serialized: string) => webAuth.redactJson(serialized) : undefined;
   const server = createServer((request, response) => {
+    // A browser can send its first request on a preconnected socket after close().
+    if (!server.listening) {
+      response.setHeader("Connection", "close");
+      return json(response, 503, { error: "Service is shutting down." });
+    }
     void handle(request, response).catch((error: unknown) => {
       if (response.headersSent) { response.destroy(); return; }
       if (error instanceof HistorySourceError) json(response, error.httpStatus, { error: error.message, code: error.code }, redact);

@@ -17,7 +17,7 @@ import { AgentsPanel } from "./agents-panel.tsx";
 import { TaskDetails, type BackgroundTask } from "./task-details.tsx";
 import { SessionFiles } from "./files.tsx";
 import { LocalBrowser, type BrowserTabActions } from "../browser/local-browser.tsx";
-import { PanelActions, type PanelWindow } from "./panel-actions.tsx";
+import { PanelActions } from "./panel-actions.tsx";
 import { createBrowserWorkspaces } from "./browser-workspaces.ts";
 import { subagentSnapshot } from "./subagent-store.ts";
 import { TodoGraphList, TodoStatusIcon } from "./todos.tsx";
@@ -43,6 +43,7 @@ export function SessionPanelHeading(props: {
   kind: "conversation" | "tools";
   label?: string;
   path?: string;
+  showTitle?: boolean;
   showPicker?: boolean;
   leading?: JSX.Element;
   children: JSX.Element;
@@ -50,13 +51,13 @@ export function SessionPanelHeading(props: {
 }) {
   const conversation = props.kind === "conversation";
   const browser = () => !conversation && view.sessionPanel === "browser";
-  const title = <Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" classList={{ "browser-panel-title": browser() }}
+  const title = <Show when={props.showTitle !== false}><Dynamic component={conversation ? "h1" : "h2"} class="session-panel-title" classList={{ "browser-panel-title": browser() }}
     title={props.path} aria-label={browser() ? "Browser" : props.label}
     ref={element => { if (!conversation) textHint(element); }}>
     <Show when={browser()} fallback={props.children}>
       <Icon name="preview" /><span class="browser-panel-name">{props.children}</span>
     </Show>
-  </Dynamic>;
+  </Dynamic></Show>;
   return <div class="session-panel-identity" classList={{ "conversation-identity": conversation }}>
     {conversation ? <HeaderTrail class="conversation-trail">{props.leading}{title}</HeaderTrail> : title}
     <Show when={props.showPicker !== false}>
@@ -98,7 +99,7 @@ function progress(status: string) {
   if (["failed", "error", "blocked", "needs_auth"].includes(value)) return "failed";
   return "pending";
 }
-export function SessionToolsPanel(props: { actions: () => ApplicationActions; window?: PanelWindow }) {
+export function SessionToolsPanel(props: { actions: () => ApplicationActions }) {
   let browserTabs!: HTMLDivElement;
   const stacked = () => sessionToolsView.stacked;
   const fullWidth = () => sessionToolsView.singlePanel || stacked();
@@ -237,7 +238,8 @@ export function SessionToolsPanel(props: { actions: () => ApplicationActions; wi
               title={view.connection.degraded ? view.connection.reason : view.connection.label}
               aria-label={view.connection.degraded ? view.connection.reason : view.connection.label}><span class="connection-light" aria-hidden="true" /></button>
           </Show>
-          <PanelActions window={props.window} browser={browserActions()}
+          <PanelActions browser={browserActions()} move={side => props.actions().sessionTools.setSide(side)}
+            resetHeight={() => props.actions().sessionTools.resizeHeight(null)}
             search={!workspace() && view.sessionPanel !== "memory" && !agentDetailOpen()}
             searching={searchOpen()} toggleSearch={toggleSearch}
             refreshable={!workspace()} refreshing={refreshing()}

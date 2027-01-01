@@ -70,6 +70,17 @@ export function retainMountedRows<T extends VirtualItem>(list: VirtualList<T>, f
   return { ordered, unchanged };
 }
 
+export function resolveReadingAnchor<T extends VirtualItem>(list: VirtualList<T>, anchor: ReadingAnchor | null, oldSequence?: number) {
+  if (!anchor) return null;
+  if (anchor.alignStart) anchor = { ...anchor, alignStart: false, offset: anchor.offset - list.startPadding };
+  if (oldSequence !== undefined && !list.positions.has(anchor.key)) {
+    // Prepending calls or folding a finished reply can replace the reading row with a disclosure.
+    const group = list.items.find(item => item.sequences?.includes(oldSequence));
+    if (group) return { ...anchor, key: group.key };
+  }
+  return anchor;
+}
+
 // Earlier context can reorder tool rows or remove a speaker header without moving the message identity.
 // The old DOM is still mounted here; the new positions tell us which reading targets survive the update.
 export function visibleReadingAnchor<T extends VirtualItem>(list: VirtualList<T>, prepend: boolean, anchor: ReadingAnchor | null) {

@@ -40,7 +40,7 @@ export function MarkerImages(props: { entry: UserMessageItem; read: ReadMessageI
   </span>;
 }
 
-export function ImageMessage(props: { entry: TimelineItem; text: string; renderText?: (text: string) => JSX.Element; read: ReadMessageImage; onAuthError?: () => void }) {
+export function ImageMessage(props: { entry: TimelineItem; text: string; renderText: (text: string, part: number) => JSX.Element; read: ReadMessageImage; onAuthError?: () => void }) {
   const images = createMemo(() => messageImages(props.entry.event.data), [], {
     equals: (a, b) => a.length === b.length && a.every((image, index) => image.index === b[index]?.index &&
       image.name === b[index]?.name && image.mimeType === b[index]?.mimeType),
@@ -54,8 +54,8 @@ export function ImageMessage(props: { entry: TimelineItem; text: string; renderT
     return [...split.map(part => part.type === "text" ? part : { type: "image" as const, image: names.get(part.name)! }),
       ...images().filter(image => !placed.has(image.name)).map(image => ({ type: "image" as const, image }))];
   });
-  return <div class="message-media-content"><For each={parts()}>{part => part.type === "text"
-    ? <Show when={part.text.trim()}><pre class="event-content">{props.renderText ? props.renderText(part.text) : part.text}</pre></Show>
+  return <div class="message-media-content"><For each={parts()}>{(part, index) => part.type === "text"
+    ? <Show when={part.text.trim()}>{props.renderText(part.text, index())}</Show>
     : <MessagePicture entry={props.entry} image={part.image} read={props.read} onAuthError={props.onAuthError} />
   }</For></div>;
 }

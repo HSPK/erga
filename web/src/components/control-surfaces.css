@@ -14,7 +14,6 @@
   fill: currentColor;
   stroke: none;
   opacity: .6;
-  transition: transform var(--motion-hover) var(--ease-out);
 }
 [aria-expanded="false"] > .icon-caret { transform: rotate(-90deg); }
 [aria-expanded]:not([aria-disabled="true"]):focus-visible > .icon-caret { opacity: 1; }
@@ -28,6 +27,8 @@
 .fold-exit > div > * { transform: none !important; }
 :is(.tool-toggle[aria-expanded="true"], details[open] > summary) > .activity-marker > .icon-forward { rotate: 90deg; }
 @media (prefers-reduced-motion: no-preference) {
+  [aria-expanded] > .ui-icon.icon-caret { transition: transform var(--fold-close) var(--ease-out); }
+  [aria-expanded="true"] > .ui-icon.icon-caret { transition-duration: var(--fold-open); }
   @supports (interpolate-size: allow-keywords) {
     details::details-content {
       interpolate-size: allow-keywords;
@@ -65,7 +66,8 @@
 .project-appearance label::before {
   border-radius: var(--highlight-radius) !important;
 }
-:is(.inventory-row, .project-heading, .sidebar-destination, .message-marker, .file-tree-row, .file-search-hit,
+.group-toggle::before,
+:is(.inventory-row, .project-heading, .group-toggle, .sidebar-destination, .message-marker, .file-tree-row, .file-search-hit,
     .session-tool-row summary, .session-change-row, .agent-list-row, .todo-item-expandable > summary,
     .issue-list .issue-row, .issue-group-toggle, .launch-choices label > span,
     .context-item, .select-control-option, .menu-row) {

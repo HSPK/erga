@@ -10,15 +10,14 @@ export type WorkspacePage = "sessions" | "project" | "machines" | "connections" 
 export type SidebarGroup = Exclude<WorkspacePage, "settings" | "project" | "inbox">;
 export type SessionPanelKind = "" | "files" | "browser" | "todos" | "schedules" | "tasks" | "agents" | "mcp" | "lsp" | "memory" | "skills";
 export interface CreatingSessionRow { id: string; cwd: string; machineId: string; projectAlias?: string; draftId?: string }
-export interface IssueWindow {
+export interface IssueConversation {
   projectId: string;
   issueId: number;
   id: string;
   generation: string;
-  maximized: boolean;
   panel?: SessionPanelKind;
 }
-export interface IssueAgent extends IssueWindow {
+export interface IssueAgent extends IssueConversation {
   status: "draft" | "starting" | "linking" | "ready";
 }
 type InventorySession = Pick<Session, "id" | "generation" | "cwd" | "machineId" | "connected" | "updatedAt" | "historyUpdatedAt"> & {
@@ -132,9 +131,8 @@ export interface UIState {
   projectRefresh: number;
   projectSessions: SessionRow[];
   issueAgent: IssueAgent | null;
-  pendingIssueWindow: IssueWindow | null;
-  openIssueWindows: IssueWindow[];
-  issueWindow: { width: number | null; height: number | null };
+  pendingIssueConversation: IssueConversation | null;
+  openIssueConversations: IssueConversation[];
   sidebar: boolean;
   sidebarCollapsed: boolean;
   sidebarGroups: Record<SidebarGroup, boolean>;
@@ -244,9 +242,8 @@ function initialView(): UIState { return {
   projectRefresh: 0,
   projectSessions: [],
   issueAgent: null,
-  pendingIssueWindow: null,
-  openIssueWindows: [],
-  issueWindow: { width: null, height: null },
+  pendingIssueConversation: null,
+  openIssueConversations: [],
   machine: { rows: [], all: [], total: 0, online: 0, matches: 0, filtered: false, filtersOpen: false, status: "all" },
   dialogs: {},
   toast: "",
@@ -306,12 +303,14 @@ export function issueAgentOpen() {
   const agent = view.issueAgent;
   return !!agent && view.page === "project" && view.projectId === agent.projectId && view.projectRoute === `/i/${agent.issueId}`;
 }
-export function pendingIssueWindow() {
-  const target = view.pendingIssueWindow;
+export function pendingIssueConversation() {
+  const target = view.pendingIssueConversation;
   if (!target || view.page !== "project" || view.projectId !== target.projectId ||
       view.projectRoute !== `/i/${target.issueId}` || issueAgentOpen()) return;
-  const session = view.projectSessions.find(row => row.id === target.id && row.generation === target.generation);
-  if (session) return { target, session };
+  if (view.projectSessions.some(row => row.id === target.id && row.generation === target.generation)) return target;
+}
+export function issueConversationVisible() {
+  return issueAgentOpen() || !!pendingIssueConversation();
 }
 export function isConversationPage(page: string) {
   if (page === "sessions") return true;

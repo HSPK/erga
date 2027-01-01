@@ -2,6 +2,11 @@ import type { Direction, RowInsets } from "./state.ts";
 
 export interface VirtualItem { key: string; revision: string; sequence: number; sequences?: number[] }
 export interface ReadingAnchor { key: string; offset: number; inset?: number; clampToEnd?: boolean; alignStart?: boolean }
+export interface ItemUpdate {
+  follow?: boolean;
+  anchor?: ReadingAnchor | null;
+  prepareCommit?: (following: boolean) => void | (() => void);
+}
 export interface ScrollPosition { inputTop: number; top: number; bottom: number; following: boolean; direction?: Direction | null }
 export interface CachedItem {
   wrapper: HTMLDivElement;

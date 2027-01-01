@@ -42,14 +42,19 @@ async function expectEffortLabelsFit(picker) {
   })).toBe(true);
 }
 
+async function openCopilotSettings(page) {
+  await openWorkspaceControls(page);
+  await page.getByRole("navigation", { name: "Settings navigation" }).getByRole("button", { name: "GitHub Copilot" }).click();
+}
+
 test("Settings reuses the chat picker and persists model, effort, and context for the selected machine only", async ({ page, request }, info) => {
   await setup(page, request, false, true);
-  await openWorkspaceControls(page);
+  await openCopilotSettings(page);
   const picker = page.locator("#settings-launch-model");
   const save = model => page.waitForResponse(response => response.url().endsWith(`/machines/${MACHINE}/workspace`) &&
     response.request().postDataJSON()?.settings?.defaultModel === model);
   await expect(picker).toBeEnabled();
-  const layout = await page.locator("#settings-app-heading").boundingBox();
+  const layout = await picker.boundingBox();
   await picker.click();
   const popup = page.getByRole("dialog", { name: "Default model selection" });
   await expect(popup).toBeFocused();
@@ -57,7 +62,7 @@ test("Settings reuses the chat picker and persists model, effort, and context fo
   await popup.getByRole("button", { name: "Other model", exact: true }).click();
   await popup.getByRole("radio", { name: "high", exact: true }).check();
   await expectEffortLabelsFit(popup);
-  expect(await page.locator("#settings-app-heading").boundingBox()).toEqual(layout);
+  expect(await picker.boundingBox()).toEqual(layout);
   await popup.getByRole("radio", { name: "1M", exact: true }).check();
   const saved = save("other-model");
   await popup.getByRole("button", { name: "Use model" }).click();
@@ -96,21 +101,19 @@ test("Settings reuses the chat picker and persists model, effort, and context fo
   expect((await control(request, "commands")).commands).toEqual([]);
 });
 
-test("Copilot account defaults use the machine picker without changing the active chat", async ({ page, request }) => {
+test("only Copilot settings offers the launch picker and Custom API uses its own model ID", async ({ page, request }) => {
   await setup(page, request, false, true);
   await openWorkspaceControls(page);
-  await page.getByRole("button", { name: "GitHub Copilot", exact: true }).click();
-  await page.getByRole("button", { name: "Choose default model" }).click();
-  const popup = page.getByRole("dialog", { name: "Default model selection" });
-  await popup.getByRole("button", { name: "Other model", exact: true }).click();
-  await popup.getByRole("button", { name: "Use model" }).click();
-  await expect(popup).toBeHidden();
-  await expect(page.locator("#agent-model")).toHaveValue("other-model");
-  await page.locator(".agent-settings").getByRole("button", { name: "Cancel" }).click();
-  await expect(page.locator("#agent-model")).toHaveValue("");
+  const picker = page.locator("#settings-launch-model");
+  await expect(picker).toHaveCount(0);
+  await page.locator(".settings-navigation").getByRole("button", { name: "Sessions" }).click();
+  await expect(picker).toHaveCount(0);
+  await openCopilotSettings(page);
+  await expect(picker).toHaveText("Copilot default");
+  await expect(page.locator("#agent-model")).toHaveCount(0);
   await page.locator("#agent-access").click();
   await page.getByRole("option", { name: "Custom API" }).click();
-  await expect(page.locator("#agent-model-picker")).toHaveCount(0);
+  await expect(picker).toHaveCount(0);
   await page.locator("#agent-model").fill("vendor/custom");
   expect((await control(request, "commands")).commands).toEqual([]);
 });
@@ -119,7 +122,7 @@ test("the full settings model picker keeps Apply accessible inside the desktop d
   await page.setViewportSize({ width: 1280, height: 820 });
   await setup(page, request);
   await largeCatalog(request);
-  await openWorkspaceControls(page);
+  await openCopilotSettings(page);
   await page.locator("#settings-launch-model").click();
   const popup = page.getByRole("dialog", { name: "Default model selection" });
   await popup.getByRole("button", { name: "Reasoning model", exact: true }).click();
@@ -135,7 +138,7 @@ test("new chat inherits the machine model, effort and context but can explicitly
   await setup(page, request, false, true);
   await page.locator("#session-add").click();
   await page.locator("#message").fill("Use my draft choice");
-  await openWorkspaceControls(page);
+  await openCopilotSettings(page);
   await page.locator("#settings-launch-model").click();
   const popup = page.getByRole("dialog", { name: "Default model selection" });
   await popup.getByRole("button", { name: "Other model" }).click();
@@ -177,7 +180,7 @@ test("Settings can still save a model on daemons without default effort and cont
     delete data.settings.defaultContextTier;
     await route.fulfill({ json: data });
   });
-  await openWorkspaceControls(page);
+  await openCopilotSettings(page);
   await page.getByRole("button", { name: "Default model", exact: true }).click();
   const popup = page.getByRole("dialog", { name: "Default model selection" });
   await popup.getByRole("button", { name: "Other model", exact: true }).click();

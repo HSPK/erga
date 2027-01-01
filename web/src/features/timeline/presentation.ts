@@ -4,6 +4,7 @@ import type { TimelineController } from "./controller.ts";
 import type { ReadingAnchor, VirtualList } from "./virtual-list.ts";
 import { groupReplyActivity, groupToolActivities } from "../../domain/tool-groups.ts";
 import { prepareRowDisclosure } from "../../components/disclosure.ts";
+import { preserveStreamReading, visibleActivity } from "./stream-reading.ts";
 
 export function toggleToolGroup(list: VirtualList<TimelineItem>, key: string, commit: (anchor?: ReadingAnchor | null) => void) {
   const play = prepareRowDisclosure(list.rows, !list.openItems.has(key));
@@ -194,14 +195,19 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     return;
   }
   const projected = raw.map(item => this.decorate(item));
+  const latestWindow = this.window.newest >= this.live.newest;
+  // Scrolling away from the bottom stops following, not the live turn in a
+  // contiguous window. Never project live state onto a historical jump.
+  const atTail = this.mainTail || this.windowReady && !this.loading && !this.historyNavigation &&
+    this.historyAfter?.newest === this.window.newest && this.historyAfter.cursor >= this.liveCursor && latestWindow;
   // Uncommitted stream text has no journal cursor, history link or cached row.
   const preview = this.preview;
-  if (preview && this.mainTail && !this.sourceUnavailable && !this.sourcePending && this.session?.connected &&
+  if (preview && atTail && !this.sourceUnavailable && !this.sourcePending && this.session?.connected &&
       preview.generation === this.session.generation && (preview.text || preview.tool)) {
     const content = [preview.offset ? `…${preview.text}` : preview.text, preview.tool].filter(Boolean).join("\n\n");
     projected.push({ key: `preview:${preview.id}`, revision: String(preview.revision), sequence: 0, messageText: content,
       event: { id: preview.id, sessionId: this.session.id, generation: preview.generation, timestamp: preview.timestamp,
-        type: "assistant.message", data: { content, model: this.session.model } } });
+        type: "assistant.message", data: { content, contentOffset: preview.offset, model: this.session.model } } });
   }
   const outgoingWindow = this.mainTail ? undefined : { epoch: this.historyEpoch, newest: this.window.newest };
 
@@ -225,13 +231,12 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const startupOnly = !this.hasEarlier && this.mainTail && projected.every(item =>
     ["session.start", "session.model_change", "session.title_changed"].includes(item.event.type));
   const published = startupOnly ? [] : publishCount < projected.length ? projected.slice(0, publishCount) : projected;
-  const latestWindow = this.window.newest !== null &&
-    (this.live.newest === null || this.window.newest >= this.live.newest);
   const liveTail = latestWindow && !this.sourcePending && !this.sourceUnavailable;
   const rawTail = published.at(-1);
   const preceding = this.hasEarlier && published.length && !published[0].isUserMessage
     ? this.users.entries.findLast(user => user.sequence < published[0].sequence) : undefined;
-  const grouped = groupReplyActivity(published, this.list.openItems, anchor?.alignStart ? anchor.key : undefined, preceding);
+  const keepVisible = !follow && anchor === undefined && liveTail ? visibleActivity(this.list) : undefined;
+  const grouped = groupReplyActivity(published, this.list.openItems, anchor?.alignStart ? anchor.key : undefined, preceding, keepVisible);
   const items = presentTimeline(grouped, this.session);
   // A raw read or a gated projection is not yet a replacement for the local message.
   const keys = new Map<string, TimelineItem>();
@@ -242,10 +247,6 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   let runningKey: string | null = null;
   let runBinding: string | null = null;
   let awaitingLocal: TimelineItem | undefined;
-  // Expanding a disclosure or scrolling disables auto-follow, not the live turn in an
-  // otherwise contiguous window. Never project live state onto a historical jump.
-  const atTail = this.mainTail || this.windowReady && !this.loading && !this.historyNavigation &&
-    this.historyAfter?.newest === this.window.newest && this.historyAfter.cursor >= this.liveCursor && latestWindow;
   const fresh = session?.connected && !this.cached && !this.moreEvents && !this.sourcePending && !this.sourceUnavailable;
   if (session && atTail && !this.sourceMissing && (fresh || this.runningTurnBinding)) {
     const local = outgoing.findLast(item => !item.preservesTurn);
@@ -280,7 +281,6 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
     if (local === awaitingLocal) items.push({ ...assistantSpeakerHeader(local, session), waitingForReply: true });
   }
   this.runningTurnBinding = runningKey ? runBinding : null;
-  this.render.setRunningEntry(runningKey);
   this.messageArrival.prepare(items, this.windowReady || !this.session,
     (follow || !this.list.items.length) && !this.loading && !this.cached && !this.restoringView && !this.sourcePending && !this.sourceUnavailable,
     replacements, this.list.items.findLast(item => !item.speakerHeader));
@@ -301,7 +301,10 @@ export function paint(this: TimelineController, follow: boolean, anchor?: Readin
   const rows = groupToolActivities(items, this.list.openItems, liveTail ? undefined : this.list.items);
   const fold = liveTail && !this.loading && !this.cached && !this.restoringView && !anchor
     ? animateCompletedActivity(this.list, rows) : undefined;
-  this.list.setItems(rows, { follow, anchor });
+  this.list.setItems(rows, { follow, anchor, prepareCommit: following => {
+    this.render.setRunningEntry(runningKey);
+    if (!following && anchor === undefined && atTail && liveTail) return preserveStreamReading(this, rows);
+  } });
   fold?.();
   if (this.detailBase) {
     const current: TimelineItem | undefined = published.find(item => item.key === this.detailBase?.key);

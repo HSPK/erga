@@ -138,15 +138,19 @@ test("landscape tablet slides the whole sidebar together, including Projects and
       const start = positions();
       document.getElementById("session-pin").click();
       const slide = el.getAnimations().find(animation => animation.transitionProperty === "transform");
+      if (!slide) return null;
       slide.pause();
       slide.currentTime = slide.effect.getTiming().duration / 2;
       const offsets = positions().map((x, index) => x - start[index]);
       slide.finish();
       return { offsets, width: el.offsetWidth };
     });
-    expect(sample.offsets[0]).toBeLessThan(0);
-    expect(sample.offsets[0]).toBeGreaterThan(-sample.width);
-    for (const offset of sample.offsets) expect(offset).toBeCloseTo(sample.offsets[0], 1);
+    if (reducedMotion === "reduce") expect(sample).toBeNull();
+    else {
+      expect(sample.offsets[0]).toBeLessThan(0);
+      expect(sample.offsets[0]).toBeGreaterThan(-sample.width);
+      for (const offset of sample.offsets) expect(offset).toBeCloseTo(sample.offsets[0], 1);
+    }
     await expect(panel).toBeHidden();
     await page.locator("#sidebar-trigger").tap();
     await expect(panel).toHaveCSS("transform", "none");
@@ -513,7 +517,7 @@ test("mobile drawer slides both ways without dimming the conversation and keeps 
   await page.evaluate(() => { window.__sampleDrawer = false; });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator("#conversation-nav-toggle").tap();
-  await expect(page.locator("#session-panel")).toHaveCSS("transition-duration", /0\.2s/);
+  await expect(page.locator("#session-panel")).toHaveCSS("transition-duration", /^0s(, 0s)*$/);
 });
 
 test("edge drag tracks the finger, cancels and closes from a session without selecting it", async ({ page }, info) => {
@@ -618,7 +622,7 @@ test("a short edge pull settles back but a flick opens the drawer even with redu
   await expect(panel).toBeHidden();
   await pull(base + .3, 50);
   await expect(panel).toHaveCSS("transform", "none");
-  await expect(panel).not.toHaveCSS("transition-duration", "0s");
+  await expect(panel).toHaveCSS("transition-duration", /^0s(, 0s)*$/);
   await page.locator("#sidebar-backdrop").tap({ position: { x: 355, y: 340 } });
   await expect(panel).toBeHidden();
   await touch.detach();

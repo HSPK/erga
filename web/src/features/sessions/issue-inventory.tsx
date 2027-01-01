@@ -5,7 +5,8 @@ import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { ActiveFilterChips, RemovableChip } from "../../components/chips.tsx";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
-import { createInventoryFold, InventoryRow, inventoryScrollEdges, toggleInventorySection } from "../../components/inventory.tsx";
+import { createInventoryFold, InventoryRow, inventoryScrollEdges } from "../../components/inventory.tsx";
+import { createInventoryPresence, inventoryDisclosure } from "../../components/inventory-disclosure.ts";
 import { SessionIndicator } from "../../components/session-indicator.tsx";
 import { groupSessionProjects } from "../../domain/project-groups.ts";
 import { sessionIndicator } from "../../domain/model.ts";
@@ -16,7 +17,7 @@ import { QuickIssueStatus } from "../projects/issues-fields.tsx";
 import { countSubIssue, issueIndex, recordActivity, updateIssue } from "../projects/issues-model.ts";
 import { pendingIssueSessions } from "./conversation-drafts.ts";
 import { createIssueOrder } from "./issue-order.ts";
-import { createIssueExits } from "./issue-exit.ts";
+import { createIssueExits, transferFocus } from "./issue-exit.ts";
 import "./issue-inventory.css";
 
 type IssueRow = Pick<ProjectIssue, "id" | "parentId" | "title" | "priority" | "labels" | "status"> & {
@@ -290,6 +291,10 @@ export function IssueInventory(props: {
   const settings = view.issueSidebar;
   const sessions = createMemo(() => new Map(view.inventorySessions.map(row => [row.id, row])));
   const query = createMemo(() => settings.query.trim().toLowerCase());
+  const filters = createMemo(() => ({
+    search: query(), status: settings.status, priority: settings.priority, label: settings.label,
+    machine: settings.machine, sort: settings.sort,
+  }));
   const expanded = createMemo(() => new Set(settings.expandedIssues));
   const filtering = () => !!query() || settings.status !== "Open" || settings.priority !== "All" || !!settings.label;
   const projects = createMemo(mapArray(inventory.targets, key => {
@@ -299,8 +304,8 @@ export function IssueInventory(props: {
     const order = createIssueOrder(key, rows, priorityCompare);
     const groupLabel = createMemo(() => inventory.groups().get(key)?.label);
     const filtered = createMemo(() => {
-      const { status, priority, label } = settings;
-      const search = query();
+      const scope = filters();
+      const { status, priority, label, search } = scope;
       const name = search ? groupLabel() ?? "" : "";
       const items = rows();
       const byId = new Map<number, IssueRow>();
@@ -318,7 +323,7 @@ export function IssueInventory(props: {
         const parent = byId.get(id)?.parentId;
         if (parent) visible.add(parent);
       }
-      return { byId, matching, visible };
+      return { byId, matching, visible, scope };
     });
     const exits = createIssueExits(filtered);
     const tree = createMemo(() => {
@@ -349,6 +354,7 @@ export function IssueInventory(props: {
     return { key, tree, order, exits };
   }));
   const matches = createMemo(() => projects().filter(project => project.tree().roots.length), [], { equals: sameOrder });
+  const presence = createInventoryPresence(matches, filters, group => transferFocus(group, [group]));
   const scopes = createMemo(issueScopes);
   let viewport!: HTMLDivElement;
   let restore = true;
@@ -382,8 +388,12 @@ export function IssueInventory(props: {
       inventoryScrollEdges(el, offset => setView("issueSidebar", "scroll", offset));
     }}>
       <div id="sidebar-issues" class="session-list" aria-label="Available issues">
-        <For each={matches()}>{({ key, tree, order, exits }) => {
-          const group = () => inventory.groups().get(key)!;
+        <For each={presence.items()}>{project => {
+          const { key, order, exits } = project;
+          // Keep the last visible contents until the whole project finishes exiting.
+          const tree = createMemo<ReturnType<typeof project.tree>>(previous => project.tree().roots.length ? project.tree() : previous!);
+          const initial = inventory.groups().get(key)!;
+          const group = createMemo<typeof initial>(previous => inventory.groups().get(key) ?? previous, initial);
           const target = { machineId: group().machineId, cwd: group().path };
           const selected = createSelector(() => view.page === "project" && view.projectId === key ? view.projectRoute : "");
           const collapsed = () => !filtering() && settings.collapsed.includes(key);
@@ -420,7 +430,7 @@ export function IssueInventory(props: {
             visit(tree().roots, roots);
             return { roots, children, more };
           });
-          let body!: HTMLDivElement;
+          const disclosure = inventoryDisclosure(() => !collapsed(), filtering);
           function Row(id: number, parent: number | undefined, action: () => JSX.Element) {
             const name = issueKey(target, id);
             const issue = createMemo<IssueRow>(previous => tree().byId.get(id) ?? previous!);
@@ -460,7 +470,7 @@ export function IssueInventory(props: {
               <Button class="row-fold sidebar-issue-fold" aria-expanded={open()} onClick={fold.toggle}
                 aria-label={`${open() ? "Collapse" : "Expand"} sub-issues of ${tree().byId.get(id)?.title}`}
                 aria-description={`${branch()?.done} of ${branch()?.total} completed`}><Icon name="caret" /></Button>);
-            return <div data-issue-order-id={id} data-dragging={order.isDragging(String(id)) || undefined}>
+            return <div class="fold-body" data-issue-order-id={id} data-dragging={order.isDragging(String(id)) || undefined}>
               {Row(id, parent, action)}
               <Show when={branch()?.matches.length}>
                 <div ref={fold.ref} class="inventory-list issue-branch fold-body" inert={!open()} style={{ "--issue-depth": depth + 1 }}>
@@ -469,13 +479,13 @@ export function IssueInventory(props: {
               </Show>
             </div>;
           }
-          return <section ref={exits.mount} class="project-group" data-project-key={key}>
+          return <section ref={el => { presence.mount(project, el); exits.mount(el); }} class="project-group" data-project-key={key}>
             <div class="project-heading inventory-row-shell">
               <Button class="inventory-row project-toggle" aria-expanded={!collapsed()} aria-disabled={filtering()}
                 aria-label={`${collapsed() ? "Expand" : "Collapse"} ${group().label}`} aria-description={`${tree().matching.size} matching issues`}
-                onClick={event => {
-                  if (!filtering()) toggleInventorySection(body, event, () =>
-                    setView("issueSidebar", "collapsed", ids => collapsed() ? ids.filter(id => id !== key) : [...ids, key].slice(-1000)));
+                onClick={() => {
+                  if (!filtering()) setView("issueSidebar", "collapsed", ids =>
+                    collapsed() ? ids.filter(id => id !== key) : [...ids, key].slice(-1000));
                 }}><ProjectLeading id={key} /><Icon name="caret" /></Button>
               <Button class="inventory-row project-open" aria-description={group().path} onClick={() => props.open(key)}>
                 <span class="project-name">{group().label}</span>
@@ -484,14 +494,14 @@ export function IssueInventory(props: {
                 </Show>
               </Button>
             </div>
-            <div ref={body} class="inventory-list project-sessions fold-body" inert={collapsed()}>
+            <div ref={disclosure} class="inventory-list project-sessions fold-body">
               <For each={page().roots}>{id => Branch(id, 0)}</For>
               <Show when={page().more}><Button class="button text-button" onClick={() => setCount(n => n + 100)}>Show more issues</Button></Show>
             </div>
           </section>;
         }}</For>
       </div>
-      <Show when={!matches().length && !inventory.failed()}>
+      <Show when={!presence.items().length && !inventory.failed()}>
         <Show when={inventory.loading()} fallback={<EmptyState role="status" title="No matching issues" />}>
           <LoadingPlaceholder variant="sidebar" label="Loading issues" />
         </Show>

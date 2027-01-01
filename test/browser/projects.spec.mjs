@@ -1006,7 +1006,8 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   await page.getByRole("combobox", { name: "Search sessions" }).fill("Payments");
   await page.getByRole("option", { name: /Payments API/ }).click();
   await saved();
-  await expect(button("Collapse session Payments API")).toBeVisible();
+  await page.locator(".issue-session-crumb").click();
+  await expect(button("Open session Payments API")).toBeVisible();
   await issue.getByLabel("Issue comment").fill("Ready to verify");
   const posting = Promise.withResolvers();
   await page.route("**/api/project", async route => { await posting.promise; await route.continue(); }, { times: 1 });
@@ -1028,7 +1029,8 @@ test("issue edits preserve concurrent work, links, comments and dependencies thr
   expect((await read()).plan.issues[1].title).toBe("Concurrent edit");
   await button("Reload issue").click();
   await expect(issue.getByLabel("Issue title")).toHaveValue("Concurrent edit");
-  await button("Unlink session Payments API").click();
+  await button("Agent actions").click();
+  await page.getByRole("menuitem", { name: "Unlink session Payments API" }).click();
   await saved();
   await issueAction(page, "Back to issues");
   await button("Open issue Design").click();

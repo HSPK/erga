@@ -4,16 +4,11 @@ import { Button, Icon } from "../../components/index.ts";
 import { stabilizeMenuPointer } from "../../shared/menu-pointer.ts";
 import type { BrowserTabActions } from "../browser/local-browser.tsx";
 import { sessionToolsView, setTools } from "./controller.ts";
-import { view } from "../../app/state.ts";
-
-export interface PanelWindow {
-  maximized: boolean;
-  toggle(): void;
-  close(): void;
-}
+import { issueAgentOpen, view } from "../../app/state.ts";
 
 export function PanelActions(props: {
-  window?: PanelWindow;
+  move(side: "left" | "right"): void;
+  resetHeight(): void;
   browser?: BrowserTabActions;
   search: boolean;
   searching: boolean;
@@ -29,9 +24,11 @@ export function PanelActions(props: {
   const expand = () => browser() && (sessionToolsView.stacked || sessionToolsView.browserExpanded);
   const collapseIcon = () => sessionToolsView.stacked ? "panel-top-close" :
     view.sessionPanelSide === "left" ? "panel-left-close" : "panel-right-close";
-  const more = () => !!props.window || (browser()
-    ? expand() || sessionToolsView.singlePanel || props.browser?.canClose
-    : props.search && props.refreshable && !sessionToolsView.singlePanel);
+  const position = () => issueAgentOpen() && !sessionToolsView.singlePanel && (view.sessionPanel === "files" || browser());
+  const moveTo = () => view.sessionPanelSide === "left" ? "right" : "left";
+  const more = () => position() || (browser()
+    ? expand() || (!issueAgentOpen() && sessionToolsView.singlePanel) || props.browser?.canClose
+    : props.search && props.refreshable && (issueAgentOpen() || !sessionToolsView.singlePanel));
   let focusSearch = false;
   createEffect(on(() => [view.page, view.sessionPanel, sessionToolsView.binding, view.projectRoute], () => setOpen(false)));
   return <>
@@ -91,29 +88,28 @@ export function PanelActions(props: {
                 {sessionToolsView.browserExpanded ? "Restore split view" : "Expand browser"}
               </DropdownMenu.Item>
             </Show>
-            <Show when={props.window || sessionToolsView.singlePanel}>
+            <Show when={position()}>
+              <Show when={!sessionToolsView.stacked} fallback={
+                <DropdownMenu.Item class="context-item" onSelect={props.resetHeight}><Icon name="restore" />Reset panel height</DropdownMenu.Item>
+              }>
+                <DropdownMenu.Item class="context-item" onSelect={() => props.move(moveTo())}>
+                  <Icon name={moveTo() === "left" ? "panel-left" : "panel-right"} />Move panel {moveTo()}
+                </DropdownMenu.Item>
+              </Show>
+            </Show>
+            <Show when={!issueAgentOpen() && sessionToolsView.singlePanel}>
               <DropdownMenu.Item class="context-item" aria-label="Close session tools" onSelect={props.collapse}>
                 <Icon name={collapseIcon()} />Hide panel
               </DropdownMenu.Item>
             </Show>
-            <Show when={props.window}>{agent =>
-              <DropdownMenu.Item class="context-item" onSelect={() => agent().toggle()}>
-                <Icon name={agent().maximized ? "shrink" : "expand"} />
-                {agent().maximized ? "Restore session window" : "Maximize session window"}
-              </DropdownMenu.Item>
-            }</Show>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu>
     </Show>
-    <Show when={props.window} fallback={
-      <Show when={!sessionToolsView.singlePanel}>
-        <Button class="button icon-button" aria-label="Close session tools" onClick={props.collapse}>
-          <Icon name={collapseIcon()} />
-        </Button>
-      </Show>
-    }>{agent =>
-      <Button class="button icon-button" aria-label="Close agent" onClick={() => agent().close()}><Icon name="close" /></Button>
-    }</Show>
+    <Show when={issueAgentOpen() || !sessionToolsView.singlePanel}>
+      <Button class="button icon-button" aria-label="Close session tools" onClick={props.collapse}>
+        <Icon name={collapseIcon()} />
+      </Button>
+    </Show>
   </>;
 }

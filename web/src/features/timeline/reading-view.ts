@@ -80,7 +80,8 @@ export class ReadingView {
     const anchor = t.savedView?.anchor ?? t.list.anchor();
     const index = anchor ? t.list.positions.get(anchor.key) : undefined;
     const item = index === undefined ? undefined : t.list.items[index];
-    const native = item?.localCommandId ? undefined : item;
+    // Local sends and uncommitted stream previews have no durable history cursor.
+    const native = item && !item.localCommandId && item.sequence > 0 ? item : undefined;
     const eventId = native ? native.event.id
       : anchor?.key.startsWith("event:") ? anchor.key.slice(6) : undefined;
     const entries = t.window.entries;

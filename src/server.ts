@@ -58,6 +58,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
   const imageDaemons = new WeakSet<WebSocket>();
   const workspaceDaemons = new WeakSet<WebSocket>();
   const agentSettingsDaemons = new WeakSet<WebSocket>();
+  const agentLoginDaemons = new WeakSet<WebSocket>();
   const agentLaunchDaemons = new WeakSet<WebSocket>();
   const fileToolDaemons = new WeakSet<WebSocket>();
   const fileUploadDaemons = new WeakSet<WebSocket>();
@@ -123,7 +124,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           query.operation === "agent-settings" && (query.test || query.checkLaunch))) {
         throw new HttpError(409, "Agent launches require an updated daemon connected over HTTPS or loopback.");
       }
-      if ((query.operation === "agent-settings" || query.operation === "terminal-open" && query.loginAgent) &&
+      if (daemon && query.operation === "agent-login" && !agentLoginDaemons.has(daemon)) {
+        throw new HttpError(409, "Sign-in requires an updated daemon connected over HTTPS or loopback.");
+      }
+      if (query.operation === "agent-settings" &&
           daemon && !agentSettingsDaemons.has(daemon)) throw new HttpError(409, "Agent settings require an updated daemon connected over HTTPS or loopback.");
       if ((query.operation === "file-upload-chunk" || query.operation === "file-upload-abort" || query.operation === "file-mkdir") &&
           daemon?.readyState === WebSocket.OPEN && !fileUploadDaemons.has(daemon)) {
@@ -269,6 +273,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else workspaceDaemons.delete(socket);
           if (message.agentSettings) agentSettingsDaemons.add(socket);
           else agentSettingsDaemons.delete(socket);
+          if (message.agentSettings && message.agentLogin) agentLoginDaemons.add(socket);
+          else agentLoginDaemons.delete(socket);
           if (message.agentLaunch) agentLaunchDaemons.add(socket);
           else agentLaunchDaemons.delete(socket);
           if (message.fileTools) fileToolDaemons.add(socket);
@@ -289,6 +295,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServic
           else terminalDaemons.delete(socket);
           if (message.browserPreview && message.workspace) previews.capable.add(socket);
           else previews.capable.delete(socket);
+          if (message.lanPreview) previews.lanCapable.add(socket);
+          else previews.lanCapable.delete(socket);
           sessionsBySocket.set(socket, machineId);
           if (previous && previous !== socket) previous.close(1000, "Replaced by a new connection");
           store.registerMachine(machineId, message.hostname);

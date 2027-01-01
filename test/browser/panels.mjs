@@ -15,7 +15,27 @@ export async function sidebarColors(page) {
   });
 }
 
-export async function expectDisclosure(trigger, body, open, { floating = false, reduced = false } = {}) {
+export async function expectSidebarAlignment(heading, rowSelector) {
+  const geometry = await heading.evaluate((button, selector) => {
+    const row = button.closest(".navigation-group").querySelector(selector);
+    const bounds = row.getBoundingClientRect();
+    const paint = getComputedStyle(button, "::before");
+    const start = button.getBoundingClientRect().left + parseFloat(paint.left);
+    const center = el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    };
+    return {
+      label: button.querySelector("span").getBoundingClientRect().left -
+        row.querySelector(".project-name, .inventory-title").getBoundingClientRect().left,
+      icon: center(button.querySelector(".icon-caret")) - center(row.querySelector(".project-leading, .session-leading")),
+      left: start - bounds.left, right: start + parseFloat(paint.width) - bounds.right,
+    };
+  }, rowSelector);
+  expect(geometry).toEqual({ label: 0, icon: 0, left: 0, right: 0 });
+}
+
+export async function expectDisclosure(trigger, body, open, { reduced = false } = {}) {
   await body.evaluate(element => {
     window.addEventListener("click", () => {
       const effect = element.getAnimations().find(item => item.effect.getKeyframes().some(frame => frame.opacity))?.effect;
@@ -28,10 +48,8 @@ export async function expectDisclosure(trigger, body, open, { floating = false, 
   if (reduced) expect(frames).toEqual([]);
   else {
     expect(frames.map(frame => Number(frame.opacity))).toEqual(open ? [0, 1] : [1, 0]);
-    if (!floating) {
-      expect(parseFloat(frames[open ? 0 : 1].height)).toBe(0);
-      expect(parseFloat(frames[open ? 1 : 0].height)).toBeGreaterThan(0);
-    }
+    expect(parseFloat(frames[open ? 0 : 1].height)).toBe(0);
+    expect(parseFloat(frames[open ? 1 : 0].height)).toBeGreaterThan(0);
   }
   if (open) await expect(body).toBeVisible();
   else await expect(body).toBeHidden();

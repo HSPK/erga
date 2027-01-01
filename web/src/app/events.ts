@@ -1,5 +1,5 @@
 import { SESSION_PAGE_SIZE } from "../domain/model.ts";
-import { issueAgentOpen, pendingIssueWindow, view, setView } from "./state.ts";
+import { issueConversationVisible, view, setView } from "./state.ts";
 import { projectKey } from "../../../src/protocol/favorites.ts";
 import { focusNavigationTrigger } from "./sidebar-preview.ts";
 import { bindSidebarGesture } from "./sidebar-gesture.ts";
@@ -112,8 +112,7 @@ export function bindEvents(context: EventContext) {
     const issue = event.target.closest<HTMLElement>("#sidebar-issues [data-issue-key]");
     if (issue) {
       const assigned = issue.dataset.assigned;
-      const expanded = issueAgentOpen() ? view.issueAgent?.maximized : pendingIssueWindow()?.target.maximized;
-      if (!expanded || !assigned) return;
+      if (!assigned || !issueConversationVisible()) return;
       const key = issue.closest<HTMLElement>(".project-group")?.dataset.projectKey;
       const cancel = timeline.prepareSelection(state.sessions.find(row => row.id === assigned && projectKey(row.machineId, row.cwd) === key));
       if (cancel && event.pointerType === "mouse") {

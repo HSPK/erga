@@ -1,6 +1,105 @@
 import { test, expect } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS } from "./fixtures.mjs";
+import { openSidebar } from "./panels.mjs";
+
+for (const width of [1440, 390]) test.describe(`inventory churn at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, isMobile: width === 390, hasTouch: width === 390 });
+  test("rapid searches replace pending groups without stale rows or scroll drift", async ({ page, request }, info) => {
+    const response = await request.post(`${CONTROL_URL}/reset`, {
+      headers: { authorization: `Bearer ${TEST_TOKEN}` }, data: { manySessions: 1000, projectGroups: 100 },
+    });
+    expect(response.ok()).toBe(true);
+    await page.goto("/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await page.locator("#connect").click();
+    const search = page.locator("#session-search");
+    await search.fill("payments");
+    await page.locator(`.session-card[data-session-id="${PAYMENTS}"]`).click();
+    await page.locator("#message").fill("Keep this draft");
+    await openSidebar(page);
+    await search.focus();
+    await page.evaluate(() => document.fonts.ready);
+    const results = await search.evaluate(async field => {
+      const input = query => {
+        field.value = query;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const samples = [];
+      for (let round = 0; round < 5; round++) {
+        let previous = await new Promise(requestAnimationFrame);
+        const intervals = [];
+        for (let i = 0; i < 20; i++) {
+          input(i % 2 ? "payments" : "worker");
+          const now = await new Promise(requestAnimationFrame);
+          intervals.push(now - previous);
+          previous = now;
+        }
+        intervals.sort((a, b) => a - b);
+        samples.push({ p95: intervals[18], worst: intervals[19], slow: intervals.filter(t => t > 25).length,
+          missed: intervals.reduce((n, t) => n + Math.max(0, Math.round(t / (1000 / 60)) - 1), 0) });
+      }
+      return samples;
+    });
+    console.log("Search frames", width, JSON.stringify(results));
+    await expect(search).toBeFocused();
+    const cards = page.locator("#session-list .session-card");
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toHaveAttribute("data-session-id", PAYMENTS);
+    const range = await search.evaluate(async field => {
+      const list = document.querySelector("#session-list");
+      const port = list.parentElement;
+      const input = query => {
+        field.value = query;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      const intervals = [];
+      let last = await new Promise(requestAnimationFrame);
+      for (let i = 0; i < 20; i++) {
+        input(i % 2 ? "project-" : "project-8");
+        const now = await new Promise(requestAnimationFrame);
+        intervals.push(now - last);
+        last = now;
+      }
+      const height = list.scrollHeight;
+      const mounted = list.querySelectorAll(".session-card").length;
+      const hasVisibleCard = () => {
+        const bounds = port.getBoundingClientRect();
+        return [...list.querySelectorAll(".session-card")].some(card => {
+          const rect = card.getBoundingClientRect();
+          return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+        });
+      };
+      const visible = [];
+      for (const position of [1, .5, 0]) {
+        port.scrollTop = (port.scrollHeight - port.clientHeight) * position;
+        await new Promise(requestAnimationFrame);
+        visible.push(hasVisibleCard());
+      }
+      return { height, mounted, visible, slow: intervals.filter(t => t > 25).length, worst: Math.max(...intervals) };
+    });
+    console.log("Overlapping search", width, JSON.stringify(range));
+    expect(range.visible).toEqual([true, true, true]);
+    await expect(cards).toHaveCount(100);
+    expect(await page.locator("#session-list").evaluate(list => list.scrollHeight)).toBe(range.height);
+    expect(range.mounted).toBeGreaterThan(0);
+    expect(range.mounted).toBeLessThan(100);
+    const narrowed = await search.evaluate(field => {
+      const list = document.querySelector("#session-list");
+      const port = list.parentElement;
+      port.scrollTop = port.scrollHeight;
+      field.value = "project-88";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      const card = list.querySelector(".session-card");
+      return card?.closest("[data-project]")?.dataset.project;
+    });
+    expect(narrowed).toBe("/workspace/project-88");
+    await expect(cards).toHaveCount(10);
+    await expect(search).toBeFocused();
+    await expect(page.locator("#message")).toHaveValue("Keep this draft");
+    await page.screenshot({ path: info.outputPath("search.png"), fullPage: true });
+  });
+});
 
 test("local search and selection reuse inventory projections while fresh snapshots and resets republish them", async ({ page }) => {
   await page.goto("/");

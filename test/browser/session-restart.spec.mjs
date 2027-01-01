@@ -90,6 +90,7 @@ test("an unconfirmed restart is not resubmitted and does not create a feedback p
 
 for (const admitted of [true, false]) test(`a slow restart releases the old session after rechecking inventory, admitted=${admitted}`, async ({ page, request }) => {
   await login(page, request);
+  await page.clock.install();
   await card(page).click();
   const message = page.locator("#message");
   await message.fill("Keep editing this draft");
@@ -102,15 +103,24 @@ for (const admitted of [true, false]) test(`a slow restart releases the old sess
   await page.locator("#session-actions-toggle").click();
   await restart(page).click();
   await expect(message).not.toBeEditable();
-  await expect(page.locator("#toast")).toContainText(admitted ? "queued the restart" : "Restart is not confirmed", { timeout: 12000 });
+  await expect.poll(() => submissions).toBe(1);
+  await page.clock.fastForward(6100);
   await expect(message).toBeEditable();
+  await expect(page.locator("#toast")).toBeHidden();
   await expect(message).toHaveValue("Keep editing this draft");
   await expect(card(page).locator(".session-indicator")).not.toHaveAccessibleName("Restarting");
   await menu(page);
   await expect(restart(page)).toBeDisabled();
   await page.keyboard.press("Escape");
+  if (!admitted) {
+    await page.clock.fastForward(24100);
+    await expect(page.locator("#toast")).toContainText("Restart is not confirmed");
+  }
   await control(request, "session", { id: DOCS, patch: { generation: "restarted-later", connected: true, title: "Reconnected docs" } });
   await expect(card(page).locator(".card-title")).toHaveText("Reconnected docs");
+  await expect(page.locator("#toast")).toBeHidden({ timeout: 1500 });
+  await page.clock.fastForward(25000);
+  await expect(page.locator("#toast")).toBeHidden();
   await menu(page);
   await expect(restart(page)).toBeEnabled();
   expect(submissions).toBe(1);
@@ -152,7 +162,19 @@ for (const status of ["accepted", "rejected"]) test(`active restart locks immedi
       await expect(card(page).locator(".card-title")).toHaveText("Reconnecting docs");
       await expect(card(page).locator(".session-indicator")).toHaveAccessibleName("Restarting");
       await expect(message).not.toBeEditable();
-      await control(request, "session", { id: DOCS, patch: { connected: true, processState: "present", generation: "restarted" } });
+      await page.locator("#model-settings").click();
+      const quota = page.getByRole("region", { name: "Quota usage" });
+      await expect(quota).toContainText("Restarting");
+      await expect(quota.getByRole("button", { name: "Refresh quota" })).toBeDisabled();
+      const session = (await control(request, "commands")).sessions.find(item => item.id === DOCS);
+      await control(request, "session", { id: DOCS, patch: { connected: true, processState: "present", generation: "restarted",
+        capabilities: { ...session.capabilities, inspection: ["quota"] } } });
+      await expect(message).toBeEditable();
+      await expect(quota).toBeHidden();
+      await page.locator("#model-settings").click();
+      await page.locator("#usage-toggle").click();
+      await expect(quota).toContainText("25 / 100 requests");
+      await page.keyboard.press("Escape");
       await expect(page.locator("#toast")).toBeHidden();
     } else await expect(page.locator("#toast")).toContainText("Documentation build: Restart rejected: CLI refused restart");
     await expect(message).toBeEditable();

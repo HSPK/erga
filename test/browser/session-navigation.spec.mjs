@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE_HOSTNAME, expandSessionProjects } from "./fixtures.mjs";
-import { openSidebar, sidebarColors } from "./panels.mjs";
+import { expectSidebarAlignment, openSidebar, sidebarColors } from "./panels.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -269,11 +269,18 @@ for (const width of [1440, 390]) test.describe(`session inventory layout at ${wi
     const palette = await sidebarColors(page);
     await expect(page.locator("#session-panel")).toHaveCSS("background-color", palette.background);
     const fontSize = width === 1440 ? "13px" : "14px";
-    for (const label of ["#navigation-rail", "#sessions-tab", ".project-name", ".session-card .card-title"]) {
+    for (const label of ["#navigation-rail", ".project-name", ".session-card .card-title"]) {
       const item = page.locator(`#session-panel ${label}`).first();
       await expect(item).toHaveCSS("font-size", fontSize);
       await expect(item).toHaveCSS("font-weight", "475");
       await expect(item).toHaveCSS("cursor", "default");
+    }
+    for (const [name, row] of [["sessions", ".project-heading"], ["machines", ".machine-select"], ["connections", ".connection-select"]]) {
+      const heading = page.locator(`#${name}-tab`);
+      await expect(heading).toHaveCSS("font-size", width === 1440 ? "12px" : "13px");
+      await expect(heading).toHaveCSS("font-weight", "650");
+      await expect(heading).toHaveCSS("cursor", "default");
+      await expectSidebarAlignment(heading, row);
     }
     await expect(page.locator("#sessions-tab")).toHaveCSS("color", palette.muted);
     const caret = page.locator("#sessions-tab .icon-caret");

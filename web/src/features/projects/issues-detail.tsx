@@ -1,10 +1,10 @@
-import { For, Show, batch, createMemo, createRenderEffect, createSignal, onCleanup, type JSX } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import { DropdownMenu } from "@kobalte/core/dropdown-menu";
 import { effectiveMilestone, issueKey, issueSession, issueRelations, recordIssueUpdate, type ProjectIssue } from "../../../../src/protocol/projects.ts";
 import { Button, Icon } from "../../components/index.ts";
 import { createInventoryFold, InventoryRow } from "../../components/inventory.tsx";
-import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, openDialog, pendingIssueWindow, setView, view, type SessionRow } from "../../app/state.ts";
+import { closeDialog, dialogOpen, guardHistory, issueAgentOpen, issueConversationVisible, openDialog, view, type SessionRow } from "../../app/state.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { projectAppearance } from "../sessions/project-colors.ts";
 import { createCopyFeedback } from "../../shared/copy-feedback.ts";
@@ -53,8 +53,8 @@ export function IssueDetail(props: DetailProps) {
   const byId = createMemo(() => issueIndex(props.planning.plan.issues).byId);
   const issue = createMemo(() => byId().get(props.id));
   watchIssueAgent(props.planning, props.id, issue);
-  // Never tear down an existing editor (or its unsaved draft) on maximize.
-  const visited = createMemo<boolean>(seen => seen || !(issueAgentOpen() ? view.issueAgent : pendingIssueWindow()?.target)?.maximized, false);
+  // Keep a visited editor and its drafts mounted while reading the conversation.
+  const visited = createMemo<boolean>(seen => seen || !issueConversationVisible(), false);
   return <Show when={visited()} fallback={
     <Show when={issueAgentOpen() && issue()}>{item =>
       <IssueHeader planning={props.planning} issue={item()} parent={byId().get(item().parentId ?? 0)}
@@ -65,7 +65,7 @@ export function IssueDetail(props: DetailProps) {
 
 function IssueLayout(props: { inert: boolean; heading: JSX.Element; properties: JSX.Element; children: JSX.Element }) {
   // Paint the issue title and restored conversation before the pickers, editor and activity log.
-  const [ready, setReady] = createSignal(!issueAgentOpen() && !pendingIssueWindow());
+  const [ready, setReady] = createSignal(!issueConversationVisible());
   if (!ready()) {
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => setReady(true)); });
     onCleanup(() => cancelAnimationFrame(frame));
@@ -102,6 +102,20 @@ function IssueCrumb(props: {
   title: string; copyId?: string; status?: JSX.Element; parent?: boolean; sessionIssue?: number; disabled?: boolean; open?(): void;
 }) {
   const { copy, state } = createCopyFeedback();
+  let crumb!: HTMLDivElement;
+  createEffect(() => {
+    if (!props.sessionIssue) return;
+    const trail = crumb.closest<HTMLElement>(view.compact ? ".session-project-trail" : ".conversation-trail");
+    if (!trail) return;
+    // Keep the return target visible on resize without taking over manual breadcrumb scrolling.
+    const observer = new ResizeObserver(() => {
+      if (trail.scrollWidth <= trail.clientWidth) return;
+      trail.scrollLeft += crumb.getBoundingClientRect().left - trail.getBoundingClientRect().left;
+    });
+    observer.observe(trail);
+    observer.observe(crumb.parentElement!);
+    onCleanup(() => observer.disconnect());
+  });
   const title = <Show when={props.open} fallback={
     <span class="project-crumb" aria-current="page"><span>{props.title}</span></span>
   }>{open =>
@@ -109,7 +123,7 @@ function IssueCrumb(props: {
       disabled={props.disabled} onClick={open()} aria-description={props.parent ? "Open parent issue" :
         props.sessionIssue ? "Return to issue" : "Back to issues"}><span>{props.title}</span></Button>
   }</Show>;
-  return <div class="issue-crumb" classList={{ "issue-parent-crumb": props.parent }}>
+  return <div ref={crumb} class="issue-crumb" classList={{ "issue-parent-crumb": props.parent }}>
     {props.status}
     <div class="issue-crumb-title">
       {props.parent ? title : <h2 id="project-issue-dialog-title">{title}</h2>}
@@ -136,19 +150,14 @@ function IssueHeader(props: {
   disabled?: boolean; openParent(id: number): void; close(): void; actions?: JSX.Element;
 }) {
   const p = props.planning;
-  const expanded = () => issueAgentOpen() && view.issueAgent?.maximized;
   const disabled = () => !!props.disabled || p.disabled;
-  function restore() {
-    setView("issueAgent", "maximized", false);
-    document.getElementById("issue-detail")?.focus({ preventScroll: true });
-  }
-  return <Portal mount={document.getElementById(expanded() ? "session-issue-header" : "project-issue-header")!}>
+  return <Portal mount={document.getElementById(issueAgentOpen() ? "session-issue-header" : "project-issue-header")!}>
     <Icon name="forward" />
     <Show when={props.parent}>{parent => <>
       <IssueCrumb parent title={parent().title} copyId={issueKey(p.project, parent().id)} disabled={props.disabled}
         open={() => {
           const id = parent().id;
-          if (expanded()) restore();
+          if (issueAgentOpen()) p.agent.returnToIssue();
           props.openParent(id);
         }}
         status={<QuickIssueStatus issue={parent()} disabled={disabled()}
@@ -156,10 +165,10 @@ function IssueHeader(props: {
       <Icon name="forward" />
     </>}</Show>
     <IssueCrumb title={props.issue.title || "Issue"} copyId={issueKey(p.project, props.issue.id)}
-      sessionIssue={expanded() ? props.issue.id : undefined} open={expanded() ? restore : props.parent ? undefined : props.close}
+      sessionIssue={issueAgentOpen() ? props.issue.id : undefined} open={issueAgentOpen() ? p.agent.returnToIssue : props.parent ? undefined : props.close}
       status={<QuickIssueStatus issue={props.issue} disabled={disabled()}
         change={status => changeIssueStatus(p, props.issue.id, status)} />} />
-    <Show when={!expanded() && props.actions}>{actions =>
+    <Show when={!issueAgentOpen() && props.actions}>{actions =>
       <Portal mount={document.getElementById("project-issue-actions")!}>{actions()}</Portal>
     }</Show>
   </Portal>;

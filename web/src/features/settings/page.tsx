@@ -42,10 +42,9 @@ function LauncherSettings(props: { actions: ApplicationActions; active: Destinat
   const [selected, setSelected] = createSignal(activeDraft()?.machineId ?? view.target.machineId ?? view.selectedMachine ??
     view.machine.all.find(machine => machine.connected)?.id);
   const machine = () => view.machine.all.find(item => item.id === selected());
-  const [modelRevision, setModelRevision] = createSignal(0);
   const drafts = new Map<string, AgentDraft>();
   const agent = () => props.active in agentNames ? props.active as Agent : undefined;
-  const catalog = createMemo(() => machine()?.connected ? props.actions.machineModelSource(selected()!) : undefined, undefined, {
+  const catalog = createMemo(() => agent() === "copilot" && machine()?.connected ? props.actions.machineModelSource(selected()!) : undefined, undefined, {
     equals: (a, b) => a?.source?.id === b?.source?.id && a?.source?.generation === b?.source?.generation && a?.cached?.models === b?.cached?.models,
   });
   const [models, setModels] = createSignal<ModelOption[]>([]);
@@ -84,16 +83,14 @@ function LauncherSettings(props: { actions: ApplicationActions; active: Destinat
         <SelectControl id="settings-launch-machine" label="Launch machine" value={selected()} onChange={setSelected} contentClass="form-select-menu"
           options={view.machine.all.map(item => ({ value: item.id, label: item.alias || item.hostname || item.id }))} />
       </PreferenceRow>
-      <div hidden={!!agent()}>
+      <Show when={!agent()}>
         <SessionLaunchSettingsPanel launcherOnly machineId={selected() ?? ""} online={!!machine()?.connected}
-          active actions={props.actions} models={models()} modelsLoading={modelsLoading()} modelHint={modelHint()}
-          modelRevision={modelRevision()} />
-      </div>
+          active actions={props.actions} />
+      </Show>
       <Show when={agent()} keyed>{item =>
         <Show when={machine()?.id} keyed>{_id =>
           <AgentSettingsPanel machine={machine()!} agent={item} actions={props.actions} drafts={drafts}
-            models={models()} modelsLoading={modelsLoading()}
-            refreshModel={() => setModelRevision(n => n + 1)} />
+            models={models()} modelsLoading={modelsLoading()} modelHint={modelHint()} />
         }</Show>
       }</Show>
     </Show>

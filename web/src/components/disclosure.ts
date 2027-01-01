@@ -1,15 +1,17 @@
+import { motionMs } from "../shared/motion.ts";
+
 function timing(open: boolean) {
   const style = getComputedStyle(document.documentElement);
   return {
-    duration: parseFloat(style.getPropertyValue(open ? "--fold-open" : "--fold-close")),
+    duration: motionMs(style.getPropertyValue(open ? "--fold-open" : "--fold-close")),
     easing: style.getPropertyValue("--ease-out").trim(),
   };
 }
 
-const folds = new WeakMap<HTMLElement, Animation>();
+const folds = new WeakMap<HTMLElement, () => void>();
 
 export function cancelDisclosure(body: HTMLElement) {
-  folds.get(body)?.cancel();
+  folds.get(body)?.();
   folds.delete(body);
   body.removeAttribute("data-folding");
 }
@@ -19,7 +21,9 @@ export function animateDisclosure(body: HTMLElement, open: boolean, options: {
   resize?: () => void; immediate?: boolean; settled?: () => void; collapseGap?: number;
 }) {
   const { resize, immediate, settled } = options;
-  if (immediate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  const transition = immediate || document.hidden || reduced.matches ? undefined : timing(open);
+  if (!transition?.duration) {
     cancelDisclosure(body);
     resize?.();
     settled?.();
@@ -35,18 +39,27 @@ export function animateDisclosure(body: HTMLElement, open: boolean, options: {
   } : { opacity: style.opacity };
   const previous = folds.get(body);
   const from = open && !previous ? closed : frame();
-  previous?.cancel();
+  previous?.();
   if (resize) {
     body.setAttribute("data-folding", "");
     resize();
   }
-  const animation = body.animate([from, open ? frame() : closed], { ...timing(open), fill: "both" });
-  folds.set(body, animation);
-  animation.onfinish = () => {
-    if (folds.get(body) !== animation) return;
+  const animation = body.animate([from, open ? frame() : closed], { ...transition, fill: "both" });
+  const listeners = new AbortController();
+  const cancel = () => {
+    listeners.abort();
+    animation.cancel();
+  };
+  folds.set(body, cancel);
+  const finish = () => {
+    if (folds.get(body) !== cancel) return;
     cancelDisclosure(body);
     settled?.();
   };
+  animation.onfinish = finish;
+  reduced.addEventListener("change", finish, { signal: listeners.signal });
+  document.addEventListener("visibilitychange", finish, { signal: listeners.signal });
+  window.addEventListener("resize", finish, { signal: listeners.signal });
   return true;
 }
 
@@ -56,7 +69,8 @@ const pendingUnmounts = new WeakMap<HTMLDetailsElement, number>();
 export function toggleLazyDetails(details: HTMLDetailsElement, mount: (open: boolean) => void) {
   clearTimeout(pendingUnmounts.get(details));
   pendingUnmounts.delete(details);
-  if (details.open || matchMedia("(prefers-reduced-motion: reduce)").matches ||
+  const duration = timing(false).duration;
+  if (details.open || !duration || matchMedia("(prefers-reduced-motion: reduce)").matches ||
       !CSS.supports("interpolate-size", "allow-keywords") || !CSS.supports("selector(details::details-content)")) {
     mount(details.open);
     return;
@@ -64,7 +78,7 @@ export function toggleLazyDetails(details: HTMLDetailsElement, mount: (open: boo
   pendingUnmounts.set(details, window.setTimeout(() => {
     pendingUnmounts.delete(details);
     if (!details.open && details.isConnected) mount(false);
-  }, timing(false).duration));
+  }, duration));
 }
 
 const rowFolds = new WeakMap<HTMLElement, () => void>();
@@ -89,6 +103,7 @@ export function prepareRowDisclosure(container: HTMLElement, open: boolean) {
   return () => {
     if (!container.isConnected || !container.clientWidth || reduced.matches || document.visibilityState !== "visible") return;
     const options = { ...timing(open), id: "row-disclosure" };
+    if (!options.duration) return;
     const animations: Animation[] = [];
     const bounds = container.getBoundingClientRect();
     const scale = bounds.width / container.offsetWidth || 1;

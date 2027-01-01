@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { imageInfo, imageInputError, MAX_IMAGE_BYTES, MAX_IMAGE_EDGE } from "../../extensions/copilot/image-input.mjs";
 import { CONTROL_URL, DOCS, ISSUE_AGENT, MACHINE, PAYMENTS, TEST_TOKEN } from "./fixtures.mjs";
-import { expectDisclosure, openSidebar, openWorkspaceControls } from "./panels.mjs";
+import { openSidebar, openWorkspaceControls } from "./panels.mjs";
 
 const headers = { authorization: `Bearer ${TEST_TOKEN}` };
 const cwd = "/workspace/services/payments-api";
@@ -102,7 +102,7 @@ async function openAssignmentRow(page) {
   expect(await start.boundingBox()).toEqual(plus);
 }
 
-test("assigning opens a floating agent without sending the issue or replacing either draft", async ({ page, request }, info) => {
+test("assigning opens the issue conversation without sending the issue or replacing either draft", async ({ page, request }, info) => {
   await start(page, request, { assign: true });
   await expect(page.locator("#sessions-page")).toBeVisible();
   await expect(page.getByRole("button", { name: /^(Send|Retry) issue$/ })).toHaveCount(0);
@@ -112,15 +112,13 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   expect(await commands(request)).toEqual([]);
   const editor = page.locator("#issue-title");
   const comment = page.locator("#issue-comment");
+  await page.locator(".issue-session-crumb").click();
   await comment.fill("Unfinished edit");
   const pill = page.locator(".issue-session-pill");
   await expect(pill.locator(".session-indicator + span")).toHaveText("Payments API");
-  await expect(pill).toHaveAttribute("aria-expanded", "true");
-  await pill.click();
   await expect(page.locator("#sessions-page")).toBeHidden();
   await expect(comment).toHaveText("Unfinished edit");
   await expect(page.getByRole("button", { name: "Start session" })).toBeHidden();
-  await expect(pill).toHaveAttribute("aria-expanded", "false");
   const title = await editor.boundingBox();
   expect((await pill.boundingBox()).x).toBeGreaterThan(title.x + title.width);
   await page.emulateMedia({ colorScheme: "dark" });
@@ -128,17 +126,9 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await page.emulateMedia({ colorScheme: "light" });
   await page.getByRole("button", { name: "Open session Payments API" }).click();
   const window = page.locator("#sessions-page");
-  const floating = await window.boundingBox();
   const workspace = await page.locator("#workspace-pages").boundingBox();
-  expect(await editor.boundingBox()).toEqual(title);
-  expect(floating.x).toBeGreaterThanOrEqual(title.x + title.width);
-  expect(floating.x + floating.width).toBeLessThan(workspace.x + workspace.width);
-  expect(floating.y).toBeGreaterThan(title.y + title.height);
-  expect(floating.width).toBeLessThan(workspace.width / 2);
   const header = window.locator(".conversation-heading");
   const crumb = header.getByRole("button", { name: issue.title, exact: true });
-  await expect(header.locator(".project-crumb")).toHaveCount(0);
-  await window.getByLabel("Maximize session window").click();
   await expect(editor).toBeHidden();
   expect(await window.boundingBox()).toEqual(workspace);
   await expect(header.getByRole("button", { name: "payments-api", exact: true })).toBeVisible();
@@ -146,7 +136,14 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await expect(header).not.toContainText("PAYMENTS-1");
   await expect(page.locator("#project-issue-dialog-title")).toHaveCount(1);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const dot = header.locator(".session-indicator");
+  const before = await dot.boundingBox();
+  const text = await crumb.locator("span").boundingBox();
+  const gap = before.x - text.x - text.width;
+  expect(gap).toBeGreaterThan(0);
+  expect(gap).toBeLessThanOrEqual(12);
   await crumb.hover();
+  expect(await dot.boundingBox()).toEqual(before);
   await header.getByRole("button", { name: "Copy issue ID" }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("PAYMENTS-1");
   const status = header.getByRole("button", { name: `Status of ${issue.title}` });
@@ -154,27 +151,25 @@ test("assigning opens a floating agent without sending the issue or replacing ei
   await page.getByRole("option", { name: "In review" }).click();
   await expect(status).toHaveAttribute("data-value", "In review");
   await expect.poll(async () => (await project(request)).plan.issues[0].status).toBe("In review");
-  await expect(header.locator("h1")).toHaveAccessibleName("Payments API");
+  await expect(window.getByLabel(/session window|Close agent/i)).toHaveCount(0);
+  await expect(header.locator(".session-panel-title")).toHaveCount(0);
+  await expect(header).not.toContainText("Payments API");
   await expect(header.locator(".session-indicator")).toBeVisible();
-  await page.screenshot({ path: info.outputPath("issue-agent-expanded.png"), animations: "disabled" });
+  await page.screenshot({ path: info.outputPath("issue-conversation.png"), animations: "disabled", fullPage: true });
+  await header.getByLabel("Session actions").click();
+  await expect(page.getByRole("menuitem", { name: /agent window/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Info", exact: true }).click();
+  await expect(page.locator("#inspector-session-title")).toHaveText("Payments API");
+  await page.getByLabel("Close session info").click();
   await crumb.click();
-  await expect(page.locator("#issue-detail")).toBeFocused();
   await expect(page.locator("#project-issue-header .issue-symbol")).toHaveAttribute("data-status", "In review");
   await expect(page).toHaveURL(/\/i\/1$/);
   await expect(comment).toHaveText("Unfinished edit");
   await expect(crumb).toHaveCount(0);
-  expect(await window.boundingBox()).toEqual(floating);
-  await expect(page.locator("#message")).toHaveValue("Keep my other draft");
-  await window.getByLabel("Maximize session window").click();
-  await page.keyboard.press("Escape");
-  await expect(editor).toBeVisible();
-  expect(await window.boundingBox()).toEqual(floating);
-  await page.keyboard.press("Escape");
   await expect(window).toBeHidden();
   await expect(pill).toBeFocused();
-  await expect(comment).toHaveText("Unfinished edit");
-  await pill.click();
   await comment.fill("");
+  await pill.click();
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
   expect(await commands(request)).toEqual([]);
   await page.locator("#message").fill("Follow-up");
@@ -183,35 +178,38 @@ test("assigning opens a floating agent without sending the issue or replacing ei
     { sessionId: PAYMENTS, generation: "generation-1", text: "Follow-up" },
   ]);
   await page.screenshot({ path: info.outputPath("issue-agent.png"), animations: "disabled" });
+  await header.getByLabel("Session actions").click();
+  await page.getByRole("menuitem", { name: "Open session", exact: true }).click();
+  await expect(page).toHaveURL(/\/s\/[^/]+$/);
+  await expect(header.getByRole("textbox", { name: "Session name" })).toHaveValue("Payments API");
+  await expect(crumb).toHaveCount(0);
 });
 
-test("Files collapse and agent window close are distinct actions", async ({ page, request }, info) => {
+test("Files collapse and returning to the issue are distinct actions", async ({ page, request }, info) => {
   await start(page, request, { assign: true });
   const session = page.locator("#sessions-page");
-  await session.getByLabel("Maximize session window").click();
   await session.locator("#message-panel-choice").click();
   await page.getByRole("menuitem", { name: "Files", exact: true }).click();
   const header = session.getByRole("group", { name: "Session panel header" });
   const actions = header.getByRole("button", { name: "Panel actions" });
-  await actions.click();
-  const collapse = page.getByRole("menuitem", { name: "Close session tools" });
+  const collapse = header.getByRole("button", { name: "Close session tools" });
   await expect(collapse.locator(".icon-panel-right-close")).toBeVisible();
-  await expect(header.locator(".icon-close")).toHaveCount(1);
-  await expect(header.getByLabel("Close agent").locator(".icon-close")).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Restore session window" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await page.screenshot({ path: info.outputPath("files-window-controls.png"), fullPage: true });
-  await header.press("ArrowLeft");
-  await expect(header.getByRole("button", { name: "Close session tools" }).locator(".icon-panel-left-close")).toBeVisible();
-  await expect(header.getByLabel("Close agent")).toHaveCount(0);
-  await header.press("ArrowRight");
+  await expect(header.locator(".icon-close")).toHaveCount(0);
+  await expect(session.getByRole("button", { name: "Close agent" })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath("files-issue-controls.png"), fullPage: true });
   await actions.click();
+  await expect(page.getByRole("menuitem", { name: /session window|agent window/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Move panel left" }).click();
+  await expect(collapse.locator(".icon-panel-left-close")).toBeVisible();
+  await header.press("ArrowRight");
   await collapse.click();
   await expect(header).toHaveCount(0);
   await expect(session.locator("#message")).toHaveValue("Keep my other draft");
-  await session.getByLabel("Close agent").click();
+  await session.locator(".issue-session-crumb").click();
   await expect(session).toBeHidden();
   await expect(page.locator("#issue-title")).toHaveValue(title);
+  await expect(page.locator(".issue-session-pill")).toBeFocused();
+  expect(await commands(request)).toEqual([]);
 });
 
 for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "phone" : "desktop"}`, () => {
@@ -221,7 +219,7 @@ for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "
     const activate = locator => phone ? locator.tap() : locator.click();
     const button = name => page.getByRole("button", { name, exact: true });
     const read = async () => (await project(request)).plan.issues[0];
-    await activate(button("Close agent"));
+    await activate(page.locator(".issue-session-crumb"));
     const agents = page.getByRole("region", { name: "Issue agent" });
     const heading = agents.getByRole("heading", { name: "Agent", exact: true });
     await expect(heading).toBeVisible();
@@ -229,8 +227,16 @@ for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "
     await expect(button("Open session Payments API")).toBeVisible();
     await expect(button("Start session")).toHaveCount(0);
     await expect(button("Assign session")).toHaveCount(0);
+    await expect(button("Unlink session Payments API")).toHaveCount(0);
+    await activate(button("Agent actions"));
+    const unlink = page.getByRole("menuitem", { name: "Unlink session Payments API" });
+    await expect(unlink).toHaveText("Unlink session");
     await page.screenshot({ path: info.outputPath("single-agent.png"), fullPage: true, animations: "disabled" });
-    await activate(button("Unlink session Payments API"));
+    await page.keyboard.press("Escape");
+    await expect(unlink).toBeHidden();
+    await expect(button("Open session Payments API")).toBeVisible();
+    await activate(button("Agent actions"));
+    await activate(unlink);
     await expect.poll(read).toMatchObject({ sessionIds: [] });
     await page.reload();
     await expect(button("Start session")).toBeVisible();
@@ -240,9 +246,37 @@ for (const phone of [false, true]) test.describe(`issue ownership on ${phone ? "
   });
 });
 
+test("the issue conversation fills the workspace across resizing and preserves drafts on Escape", async ({ page, request }, info) => {
+  await start(page, request, { assign: true });
+  const panel = page.locator("#sessions-page");
+  const workspace = page.locator("#workspace-pages");
+  const comment = page.locator("#issue-comment");
+  const pill = page.locator(".issue-session-pill");
+  await panel.locator(".issue-session-crumb").click();
+  await comment.fill("Unfinished comment");
+  await pill.click();
+  await page.locator("#message").fill("Unsent reply");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect.poll(() => panel.boundingBox()).toEqual(await workspace.boundingBox());
+  await page.screenshot({ path: info.outputPath("narrow-agent.png"), fullPage: true });
+  await panel.getByLabel("Session actions").press("Escape");
+  await expect(pill).toBeFocused();
+  await expect(comment).toHaveText("Unfinished comment");
+  await pill.press("Enter");
+  await expect(page.locator("#issue-title")).toBeHidden();
+  await expect(page.locator("#message")).toHaveValue("Unsent reply");
+  await page.keyboard.press("Escape");
+  await expect(pill).toBeFocused();
+  await pill.click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expect.poll(() => panel.boundingBox()).toEqual(await workspace.boundingBox());
+  await expect(panel.locator(".issue-session-crumb")).toBeVisible();
+  expect(await commands(request)).toEqual([]);
+});
+
 test("only available sessions can be assigned to a sub-issue", async ({ page, request }) => {
   await start(page, request, { assign: true });
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch: { ...ISSUE_AGENT, cwd } } })).ok()).toBe(true);
   await page.getByLabel("Add sub-issue", { exact: true }).click();
   const draft = page.getByRole("region", { name: "New sub-issue" });
@@ -257,36 +291,7 @@ test("only available sessions can be assigned to a sub-issue", async ({ page, re
   expect(await commands(request)).toEqual([]);
 });
 
-test("session chat animates both ways and respects reduced motion", async ({ page, request }) => {
-  await start(page, request, { assign: true });
-  const panel = page.locator("#sessions-page");
-  const pill = page.locator(".issue-session-pill");
-  await expect(pill).toHaveAttribute("aria-expanded", "true");
-  await expect.poll(() => panel.evaluate(el => el.getAnimations().length)).toBe(0);
-  const reversal = await pill.evaluate(button => {
-    const chat = document.getElementById("sessions-page");
-    button.click();
-    const [exit] = chat.getAnimations();
-    exit.pause();
-    exit.currentTime = exit.effect.getTiming().duration / 2;
-    const opacity = Number(getComputedStyle(chat).opacity);
-    button.click();
-    return { opacity, start: Number(chat.getAnimations()[0].effect.getKeyframes()[0].opacity), inert: chat.inert };
-  });
-  expect(reversal.opacity).toBeGreaterThan(0);
-  expect(reversal.opacity).toBeLessThan(1);
-  expect(reversal.start).toBeCloseTo(reversal.opacity, 3);
-  expect(reversal.inert).toBe(false);
-  await expect.poll(() => panel.evaluate(el => el.getAnimations().length)).toBe(0);
-  for (const reduced of [false, true]) {
-    await page.emulateMedia({ reducedMotion: reduced ? "reduce" : "no-preference" });
-    await expectDisclosure(pill, panel, false, { floating: true, reduced });
-    await expectDisclosure(pill, panel, true, { floating: true, reduced });
-    await expect(page.locator("#message")).toHaveValue("Keep my other draft");
-  }
-});
-
-test("assigning shows the window immediately and closing it cancels the pending reveal", async ({ page, request }) => {
+test("assigning shows a preview immediately and closing it cancels the pending reveal", async ({ page, request }) => {
   const held = Promise.withResolvers();
   await page.route("**/api/project", async route => { await held.promise; await route.continue(); }, { times: 1 });
   try {
@@ -294,7 +299,7 @@ test("assigning shows the window immediately and closing it cancels the pending 
     const panel = page.locator("#sessions-page");
     await expect(panel.getByRole("status", { name: "Loading session" })).toBeVisible();
     await expect(panel.locator("#message")).toBeHidden();
-    await panel.getByLabel("Close agent").click();
+    await panel.getByRole("button", { name: "Return to issue" }).click();
     await expect(panel).toBeHidden();
   } finally { held.resolve(); }
   await expect.poll(async () => (await project(request)).plan.issues[0].sessionIds).toEqual([PAYMENTS]);
@@ -303,35 +308,20 @@ test("assigning shows the window immediately and closing it cancels the pending 
   expect(await commands(request)).toEqual([]);
 });
 
-test("project and issue navigation restore the window until explicitly closed", async ({ page, request }) => {
+test("project and issue navigation restore the conversation until returning to issue details", async ({ page, request }) => {
   await start(page, request, { assign: true });
   const header = page.locator("#sessions-page .conversation-heading");
-  await header.getByLabel("Maximize session window").click();
   await header.getByRole("button", { name: "payments-api", exact: true }).click();
   await expect(page).toHaveURL(/\/p\/[^/]+$/);
   await expect(page.locator("#sessions-page")).toBeHidden();
   await expect(page.locator("#project-heading")).toHaveText("payments-api");
   await page.goBack();
-  await expect(header.getByLabel("Restore session window")).toBeVisible();
+  await expect(header.locator(".issue-session-crumb")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
-  await header.getByLabel("Restore session window").click();
-  await page.locator("#project-issue-dialog-title button").click();
-  await expect(page.locator("#sessions-page")).toBeHidden();
-  const reopen = page.getByRole("button", { name: `Open issue ${title}`, exact: true });
-  const firstFrame = await reopen.evaluate(button => {
-    button.click();
-    return new Promise(resolve => requestAnimationFrame(() => resolve({
-      visible: !!document.querySelector("#sessions-page #workspace").getClientRects().length,
-      draft: document.querySelector("#message").value,
-      properties: !!document.querySelector(".issue-properties"),
-      activity: !!document.querySelector("#issue-entries"),
-    })));
-  });
-  expect(firstFrame).toEqual({ visible: true, draft: "Keep my other draft", properties: false, activity: false });
+  await expect(page.locator(".issue-properties")).toBeHidden();
+  await header.locator(".issue-session-crumb").click();
   await expect(page.locator(".issue-properties")).toBeVisible();
   await expect(page.locator("#issue-comment")).toBeVisible();
-  await expect(header.getByLabel("Maximize session window")).toBeVisible();
-  await header.getByLabel("Close agent").click();
   await page.goBack();
   await page.goForward();
   await expect(page.getByRole("button", { name: "Open session Payments API" })).toBeVisible();
@@ -341,7 +331,6 @@ test("project and issue navigation restore the window until explicitly closed", 
 
 async function otherProjectIssue(page, request) {
   await start(page, request, { assign: true });
-  await page.getByLabel("Maximize session window").click();
   const target = new URLSearchParams({ machineId: MACHINE, cwd: "/workspace/docs" });
   const data = await (await request.get(`/api/project?${target}`, { headers })).json();
   data.plan = { nextIssue: 2, issues: [{ ...issue, title: "Review docs", sessionIds: [DOCS] }], milestones: [], updates: [], resources: [] };
@@ -371,7 +360,7 @@ async function holdFirstHistory(page) {
   return () => page.evaluate(() => window.historySignals.map(signal => signal.aborted));
 }
 
-test("a maximized issue overlaps history with project confirmation without selecting on press", async ({ page, request }) => {
+test("an issue conversation overlaps history with project confirmation without selecting on press", async ({ page, request }) => {
   const row = await otherProjectIssue(page, request);
   const signals = await holdFirstHistory(page);
   const held = Promise.withResolvers();
@@ -412,7 +401,7 @@ test("keyboard navigation prepares history during confirmation and closing cance
     const panel = page.locator("#sessions-page");
     await expect(panel.getByRole("status", { name: "Loading session" })).toBeVisible();
     expect(await signals()).toEqual([false]);
-    await panel.getByLabel("Close agent").click();
+    await panel.getByRole("button", { name: "Return to issue" }).click();
     expect(await signals()).toEqual([true]);
   } finally { held.resolve(); }
   await expect(page.getByRole("button", { name: "Open session Documentation build" })).toBeEnabled();
@@ -420,14 +409,14 @@ test("keyboard navigation prepares history during confirmation and closing cance
   expect(await commands(request)).toEqual([]);
 });
 
-test("a replacement session generation never inherits a remembered issue window", async ({ page, request }) => {
+test("a replacement session generation never inherits a remembered issue conversation", async ({ page, request }) => {
   await start(page, request, { assign: true });
-  await page.locator("#project-issue-dialog-title button").click();
+  await page.locator("#sessions-page .session-project-trail > .project-crumb").click();
   await expect(page.locator("#sessions-page")).toBeHidden();
   const patch = { generation: "generation-2", title: "Replacement" };
   expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: PAYMENTS, patch } })).ok()).toBe(true);
   await expect(page.locator(`#session-list [data-session-id="${PAYMENTS}"]`)).toHaveAttribute("data-generation", patch.generation);
-  await page.getByRole("button", { name: `Open issue ${title}`, exact: true }).click();
+  await page.goBack();
   await expect(page.getByRole("button", { name: "Open session Replacement" })).toBeVisible();
   await expect(page.locator("#sessions-page")).toBeHidden();
   expect(await commands(request)).toEqual([]);
@@ -439,7 +428,6 @@ test("switching workspaces restores the exact issue session unless it was unlink
   const group = page.locator(`#session-list [data-project="${cwd}"]`);
   const docs = page.locator('#session-list [data-project="/workspace/docs"]');
   const other = docs.locator(`[data-session-id="${DOCS}"]`);
-  await panel.getByLabel("Maximize session window").click();
   if (await docs.locator(".project-toggle").getAttribute("aria-expanded") === "false") await docs.locator(".project-toggle").click();
   await other.click();
   await expect(page).toHaveURL(/\/s\/[^/]+$/);
@@ -449,12 +437,12 @@ test("switching workspaces restores the exact issue session unless it was unlink
   try {
     await group.locator(".project-open").click();
     await expect(panel.getByRole("status", { name: "Loading session" })).toBeVisible();
-    await expect(panel.locator("h1:visible")).toHaveText("Payments API");
+    await expect(panel.locator(".conversation-heading:visible")).not.toContainText("Payments API");
     await expect(panel.locator("#workspace")).toBeHidden();
     await expect(page.locator("#issue-detail")).toHaveCount(0);
     expect(await panel.boundingBox()).toEqual(await page.locator("#workspace-pages").boundingBox());
   } finally { held.resolve(); }
-  await expect(panel.getByLabel("Restore session window")).toBeVisible();
+  await expect(panel.locator(".issue-session-crumb")).toBeVisible();
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
   await other.click();
   await expect(page.locator("#message")).toHaveValue("Other session");
@@ -467,62 +455,29 @@ test("switching workspaces restores the exact issue session unless it was unlink
   expect(await commands(request)).toEqual([]);
 });
 
-test("the floating session resizes from the corner and edges without moving its anchor", async ({ page, request }, info) => {
-  await start(page, request, { assign: true });
-  const panel = page.locator("#sessions-page");
-  const corner = panel.getByRole("group", { name: "Resize session window" });
-  const left = panel.getByRole("separator", { name: "Resize session window width" });
-  const top = panel.getByRole("separator", { name: "Resize session window height" });
-  await expect(left).toHaveAttribute("aria-valuenow", /\d+/);
-  const initial = await panel.boundingBox();
-  const x = initial.x + 3, y = initial.y + 3;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x - 120, y - 80, { steps: 4 });
-  await page.mouse.up();
-  const resized = await panel.boundingBox();
-  expect(resized.width).toBe(Math.round(initial.width) + 120);
-  expect(resized.height).toBe(Math.round(initial.height) + 80);
-  expect(resized.x + resized.width).toBe(initial.x + initial.width);
-  expect(resized.y + resized.height).toBe(initial.y + initial.height);
-  await page.screenshot({ path: info.outputPath("session-resized.png"), animations: "disabled" });
-  await panel.getByLabel("Maximize session window").click();
-  await expect(left).toBeHidden();
-  await panel.getByLabel("Restore session window").click();
-  expect(await panel.boundingBox()).toEqual(resized);
-  await panel.getByLabel("Close agent").click();
-  await page.reload();
-  await page.getByRole("button", { name: "Open session Payments API" }).click();
-  await expect.poll(() => panel.boundingBox()).toEqual(resized);
-  await corner.hover();
-  await page.mouse.down();
-  await page.mouse.move(x, y);
-  await expect.poll(async () => (await panel.boundingBox()).width).toBe(Math.round(initial.width));
-  await page.keyboard.press("Escape");
-  await page.mouse.up();
-  expect(await panel.boundingBox()).toEqual(resized);
-  await left.press("ArrowLeft");
-  expect((await panel.boundingBox()).width).toBe(resized.width + 10);
-  await panel.locator("#composer-resize").press("End");
-  const form = panel.locator("#message-form");
-  const expanded = await form.boundingBox();
-  await top.press("Home");
-  await expect.poll(async () => (await form.boundingBox()).height).toBeLessThan(expanded.height);
-  await expect(panel.locator("#message")).toBeInViewport({ ratio: 1 });
-  await top.press("End");
-  const header = await page.locator(".project-header").boundingBox();
-  expect((await panel.boundingBox()).y).toBeGreaterThan(header.y + header.height);
-  await corner.dblclick();
-  expect(await panel.boundingBox()).toEqual(initial);
-  await expect(panel.locator("#message")).toHaveValue("Keep my other draft");
-  await page.reload();
-  await expect(page.getByRole("button", { name: "Collapse session Payments API" })).toBeVisible();
-  await expect.poll(() => panel.boundingBox()).toEqual(initial);
-});
-
-test.describe("touch session resize", () => {
+test.describe("touch issue conversation", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
-  test("dragging the upper edge preserves the composer and clamps to a shorter screen", async ({ page, request }, info) => {
+  test("Files collapses back to the agent on a phone in portrait and landscape", async ({ page, request }, info) => {
+    await start(page, request, { assign: true });
+    const session = page.locator("#sessions-page");
+    const tools = session.getByRole("group", { name: "Session panel header" });
+    for (const portrait of [true, false]) {
+      if (!portrait) await page.setViewportSize({ width: 740, height: 390 });
+      await session.locator("#message-panel-choice").tap();
+      await page.getByRole("menuitem", { name: "Files", exact: true }).tap();
+      const collapse = tools.getByLabel("Close session tools");
+      await expect(collapse.locator(portrait ? ".icon-panel-top-close" : ".icon-panel-right-close")).toBeVisible();
+      await expect(tools.locator(".icon-close")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath(`phone-files-${portrait ? "portrait" : "landscape"}.png`), fullPage: true });
+      await collapse.tap();
+      await expect(tools).toBeHidden();
+      await expect(session.locator("#message")).toHaveValue("Keep my other draft");
+      await expect(session.locator(".issue-session-crumb")).toBeVisible();
+    }
+    expect(await commands(request)).toEqual([]);
+  });
+
+  test("typing and shrinking the mobile viewport keeps the composer visible", async ({ page, request }, info) => {
     await start(page, request, { assign: true });
     const panel = page.locator("#sessions-page");
     const input = panel.locator("#message");
@@ -537,33 +492,23 @@ test.describe("touch session resize", () => {
     await page.keyboard.insertText(" typing");
     await expect(input).toBeFocused();
     expect(await input.boundingBox()).toEqual(bounds);
-    const top = panel.getByRole("separator", { name: "Resize session window height" });
-    const grip = await top.boundingBox(), initial = await panel.boundingBox();
-    const touch = await page.context().newCDPSession(page);
-    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
-    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
-    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - 100 }] });
-    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(async () => (await panel.boundingBox()).height).toBeCloseTo(initial.height + 100, 0);
-    expect((await panel.boundingBox()).width).toBe(initial.width);
     await page.screenshot({ path: info.outputPath("session-touch.png"), animations: "disabled" });
     await page.setViewportSize({ width: 320, height: 480 });
-    await expect.poll(async () => (await panel.boundingBox()).height).toBeLessThan(480);
-    expect((await panel.boundingBox()).x).toBeGreaterThan(0);
     await expect(panel.locator("#message")).toBeInViewport();
-    await expect(panel.getByLabel("Close agent")).toBeInViewport();
+    await expect(panel.locator(".issue-session-crumb")).toBeInViewport();
   });
 
-  test("the narrow header keeps the issue status and title tappable alongside the session title", async ({ page, request }, info) => {
+  test("the narrow header keeps the issue status and title tappable without the session title", async ({ page, request }, info) => {
     await page.setViewportSize({ width: 320, height: 480 });
     await start(page, request, { assign: true });
     const panel = page.locator("#sessions-page");
-    await panel.getByLabel("Maximize session window").tap();
+    await expect.poll(() => panel.boundingBox()).toEqual(await page.locator("#workspace-pages").boundingBox());
     const header = panel.locator(".conversation-heading");
-    await expect(header.getByLabel("Restore session window")).toBeVisible();
+    await expect(header.getByLabel("Restore session window")).toHaveCount(0);
     await expect(header.getByRole("button", { name: "payments-api", exact: true })).toBeVisible();
-    await expect(header.getByLabel("Close agent")).toBeInViewport({ ratio: 1 });
-    expect((await header.locator("h1").boundingBox()).width).toBeGreaterThan(80);
+    await expect(header.getByLabel("Close agent")).toHaveCount(0);
+    await expect(header.getByLabel("Session actions")).toBeInViewport({ ratio: 1 });
+    await expect(header.locator(".session-panel-title")).toHaveCount(0);
     expect((await header.locator(".issue-session-crumb").boundingBox()).width).toBeGreaterThan(100);
     const status = header.getByRole("button", { name: `Status of ${title}` });
     await status.tap();
@@ -572,6 +517,9 @@ test.describe("touch session resize", () => {
     await page.screenshot({ path: info.outputPath("issue-agent-narrow.png"), animations: "disabled" });
     await header.getByRole("button", { name: title, exact: true }).tap();
     await expect(page.locator("#issue-title")).toBeVisible();
+    await expect(panel).toBeHidden();
+    await page.locator(".issue-session-pill").tap();
+    await expect(page.locator("#issue-title")).toBeHidden();
     await expect(panel.locator("#message")).toHaveValue("Keep my other draft");
   });
 });
@@ -607,14 +555,10 @@ test("the issue chat launches on first send and delivers the edited message only
   expect(starts).toHaveLength(1);
   await expect(message).toHaveValue("");
   const window = page.locator("#sessions-page");
-  await expect(page.locator("#issue-title")).toBeVisible();
   await page.evaluate(() => document.documentElement.style.setProperty("--canvas-bottom", "34px"));
-  expect((await window.boundingBox()).y).toBeGreaterThan((await page.locator("#issue-title").boundingBox()).y);
   const composer = page.locator("#message-form");
   const input = composer.locator("#message");
-  const floating = await window.boundingBox();
   const form = await composer.boundingBox();
-  expect(floating.y + floating.height - form.y - form.height).toBeCloseTo(form.x - floating.x, 0);
   await expect(input).toHaveCSS("font-size", "16px");
   await expect(composer.locator("#input-mode")).toHaveCSS("height", "44px");
   await page.screenshot({ path: info.outputPath("issue-agent-mobile.png"), animations: "disabled", fullPage: true });
@@ -627,22 +571,18 @@ test("the issue chat launches on first send and delivers the edited message only
   await grip.press("ArrowUp");
   expect(Math.round((await composer.boundingBox()).height)).toBe(Math.round(form.height) + 10);
   await grip.press("Enter");
-  await window.getByLabel("Maximize session window").click();
   await expect(page.locator("#issue-title")).toBeHidden();
   await expect(window.getByRole("button", { name: title, exact: true })).toBeVisible();
-  await expect(window.locator(".conversation-heading h1")).toHaveAccessibleName("Issue session");
-  await page.screenshot({ path: info.outputPath("issue-agent-expanded-mobile.png"), animations: "disabled" });
+  await expect(window.locator(".conversation-heading")).not.toContainText("Issue session");
   expect((await composer.boundingBox()).height).toBe(form.height);
   expect(await composer.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBe(34);
-  await window.getByLabel("Restore session window").click();
-  await expect(page.locator("#issue-title")).toBeVisible();
-  expect(await composer.boundingBox()).toEqual(form);
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await expect(page.locator("#issue-title")).toHaveValue(title);
   await expect(page.getByRole("button", { name: "Open session Issue session" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Start session" })).toBeHidden();
   await page.screenshot({ path: info.outputPath("issue-session-mobile.png"), animations: "disabled" });
-  await expect(page.getByRole("button", { name: "Unlink session Issue session" })).toBeVisible();
+  await page.getByRole("button", { name: "Agent actions" }).click();
+  await expect(page.getByRole("menuitem", { name: "Unlink session Issue session" })).toBeVisible();
   expect(await commands(request)).toMatchObject([
     { sessionId: sessionId(launch), generation: "issue-launch", text: "My edited first message" },
   ]);
@@ -707,7 +647,7 @@ test("New stays on the issue and sends once after switching sessions during regi
 test("New starts once with the saved issue and leaves unsent edits in Edit before sending", async ({ page, request }, info) => {
   const starts = await start(page, request);
   await page.locator("#message").fill("Do not send this draft");
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await expect(page.locator("#sessions-page")).toBeHidden();
   const startButton = page.getByRole("button", { name: "Start session", exact: true });
   await startButton.click();
@@ -720,9 +660,10 @@ test("New starts once with the saved issue and leaves unsent edits in Edit befor
   await expect(page.locator(".conversation-status")).toHaveText("Creating");
   await register(request, starts[0]);
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(starts[0]), kind: "prompt", text: initialDraft }]);
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await expect(page.getByRole("button", { name: "New session options" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Unlink session Issue session" }).click();
+  await page.getByRole("button", { name: "Agent actions" }).click();
+  await page.getByRole("menuitem", { name: "Unlink session Issue session" }).click();
   await editBeforeSending(page);
   await expect(page.locator("#message")).toHaveValue("Do not send this draft");
   expect(starts).toHaveLength(1);
@@ -737,7 +678,7 @@ test("New leaves invalid input editable and never submits a correction on reopen
   await page.getByRole("button", { name: "Review session launch" }).click();
   await expect(page.locator("#input-help")).toContainText("Native @");
   await page.locator("#message").fill("Review file");
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await page.getByRole("button", { name: "Review session launch" }).click();
   await expect(page.locator("#message")).toHaveValue("Review file");
   expect(starts).toEqual([]);
@@ -750,7 +691,7 @@ test("closing and reopening an issue chat keeps the edited local draft without c
   await page.locator("#message").press("Enter");
   await expect(page.locator("#message-form")).toHaveAttribute("data-can-send", "false");
   await page.locator("#message").fill("Not ready");
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await expect(page.locator("#sessions-page")).toBeHidden();
   await editBeforeSending(page);
   await expect(page.locator("#message")).toHaveValue("Not ready");
@@ -938,7 +879,7 @@ test("closing the starting agent sends the edited message once after linking wit
   await page.locator("#message").fill("Send this in the background");
   await page.locator("#input-mode").click();
   const launch = await submit(page, starts);
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   const link = Promise.withResolvers();
   await page.route("**/api/project/issue-session", route => link.resolve(route), { times: 1 });
   await register(request, launch);
@@ -1008,7 +949,7 @@ test("reopening the linked session before confirmation keeps a follow-up separat
     const linking = page.waitForRequest("**/api/project/issue-session");
     await register(request, launch);
     await linking;
-    await page.getByRole("button", { name: "Close agent" }).click();
+    await page.locator(".issue-session-crumb").click();
     await page.getByRole("button", { name: "Open session Issue session" }).click();
     await page.locator("#message").fill("My next question");
     expect(await commands(request)).toEqual([]);
@@ -1025,7 +966,7 @@ test("a rejected background message returns to its own session without retrying"
     return route.fulfill({ status: 400, json: { error: "Not delivered" } });
   });
   const launch = await submit(page, starts);
-  await page.getByRole("button", { name: "Close agent" }).click();
+  await page.locator(".issue-session-crumb").click();
   await register(request, launch);
   await expect(page.locator("#toast")).toContainText("rejected");
   await expect(page.locator("#message")).toHaveValue("Keep my other draft");
@@ -1194,7 +1135,7 @@ test("issue launch waits for the receipt and appends only its link after concurr
       return route.continue();
     }, { times: 1 });
   } finally { held.resolve(); }
-  await expect(page.locator(".conversation-identity h1")).toHaveText("Issue session");
+  await expect(page.locator(".issue-session-crumb")).toHaveText("Edited while launching");
   const message = page.locator("#message");
   await expect.poll(() => commands(request)).toMatchObject([{ sessionId: sessionId(launch), text: initialDraft }]);
   await expect.poll(() => project(request)).toMatchObject({ summary: "Changed elsewhere",
@@ -1204,6 +1145,7 @@ test("issue launch waits for the receipt and appends only its link after concurr
   await page.locator(`#session-list [data-session-id="${PAYMENTS}"]`).click();
   await expect(message).toHaveValue("Keep my other draft");
   await page.locator(`#session-list [data-session-id="${sessionId(launch)}"]`).click();
+  await expect(page.locator(".conversation-identity h1")).toHaveAccessibleName("Issue session");
   await expect(message).toHaveValue("My revised draft");
   const recorded = await request.post(`${CONTROL_URL}/commands`, { headers });
   expect((await recorded.json()).commands).toHaveLength(1);

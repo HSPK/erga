@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import WebSocket, { WebSocketServer } from "ws";
-import { previewTarget, type PreviewTarget } from "../protocol/browser-preview.js";
+import { loopbackHost, previewTarget, type PreviewTarget } from "../protocol/browser-preview.js";
 import { HttpError } from "../shared/service.js";
 import { authorized, sendWire } from "../shared/transport.js";
 import type { WebAuth } from "./web-auth.js";
@@ -21,6 +21,7 @@ const cookieName = "__Host-erga-preview";
 
 export class BrowserPreviews {
   readonly capable = new WeakSet<WebSocket>();
+  readonly lanCapable = new WeakSet<WebSocket>();
   private readonly grants = new Map<string, Grant>();
   private readonly pending = new Map<string, (socket: WebSocket) => void>();
   private readonly wss = new WebSocketServer({ noServer: true, perMessageDeflate: false, maxPayload: 1024 * 1024 });
@@ -71,6 +72,9 @@ export class BrowserPreviews {
     const daemon = this.owner(parsed.data.machineId);
     if (!daemon || daemon.readyState !== WebSocket.OPEN) throw new HttpError(409, "Machine is offline.");
     if (!this.capable.has(daemon)) throw new HttpError(409, "Update the daemon and enable its workspace over HTTPS or loopback.");
+    if (!loopbackHost.safeParse(parsed.data.host).success && !this.lanCapable.has(daemon)) {
+      throw new HttpError(409, "Update the daemon to preview private network addresses.");
+    }
     if ([...this.grants.values()].filter(grant => "session" in grant).length >= 32) throw new HttpError(429, "Close another preview and try again.");
     const host = `erga-preview-${randomBytes(12).toString("hex")}.${domain}`;
     const ticket = secret();

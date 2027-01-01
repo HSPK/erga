@@ -1,33 +1,11 @@
-import { createMemo, createSignal, onCleanup, onMount, splitProps, Show, type JSX } from "solid-js";
+import { createMemo, onCleanup, onMount, splitProps, Show, type JSX } from "solid-js";
 import { Button } from "@kobalte/core/button";
 import { LoadingPlaceholder } from "./loading.tsx";
 import { SearchInput } from "./search-input.tsx";
 import { SessionIndicator } from "./session-indicator.tsx";
 import { textHint } from "../shared/text-hint.ts";
-import { animateDisclosure } from "./disclosure.ts";
 export { animateDisclosure, cancelDisclosure } from "./disclosure.ts";
-
-export function toggleInventorySection(body: HTMLElement, event: MouseEvent, toggle: () => void, settled?: () => void) {
-  animateDisclosure(body, body.inert, { resize: toggle, immediate: !event.detail, settled });
-}
-
-// Keep lazy children mounted through the exit frame, including a mid-fold reversal.
-export function createInventoryFold(expanded: () => boolean, change: (open: boolean) => void) {
-  const [closing, setClosing] = createSignal(false);
-  let body!: HTMLElement;
-  return {
-    ref: (element: HTMLElement) => { body = element; },
-    mounted: () => expanded() || closing(),
-    toggle(event: MouseEvent) {
-      toggleInventorySection(body, event, () => {
-        const open = !expanded();
-        if (!open) setClosing(true);
-        change(open);
-        if (open) setClosing(false);
-      }, () => setClosing(false));
-    },
-  };
-}
+export { createInventoryFold, toggleInventorySection } from "./inventory-disclosure.ts";
 
 export function inventoryScrollEdges(viewport: HTMLElement, onScroll?: (offset: number) => void) {
   onMount(() => {

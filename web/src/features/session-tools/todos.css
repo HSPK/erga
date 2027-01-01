@@ -249,8 +249,8 @@
   stroke-linecap: round;
 }
 
-.todo-icon-spinner {
-  animation: todo-spin 1.05s linear infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .todo-icon-spinner { animation: todo-spin 1.05s linear infinite; }
 }
 
 @keyframes todo-spin {

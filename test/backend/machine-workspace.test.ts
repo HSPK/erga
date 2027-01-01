@@ -378,6 +378,21 @@ test("authenticated machine requests route to the owning daemon, not Copilot ses
       protocol: "responses", baseUrl: "https://api.invalid/v1", apiKey: "fixture-only" } });
     assert.deepEqual(await request(query), saved);
     assert.doesNotMatch(JSON.stringify(saved), /fixture-only/);
+    await writeFile(join(root, "codex"), `#!/bin/sh
+echo 'https://auth.openai.com/codex/device'
+echo 'ABCD-1234'
+read answer
+`, { mode: 0o700 });
+    const login = { operation: "agent-login", agent: "codex", id: randomUUID() } as const;
+    const starting = await request({ ...login, action: "start" });
+    assert.deepEqual(starting, { ...login, state: { phase: "starting" } });
+    let result: WorkspaceReply = starting;
+    for (let i = 0; i < 60 && result.operation === "agent-login" && result.state.phase === "starting"; i++) {
+      await delay(10);
+      result = await request({ ...login, action: "status" });
+    }
+    assert.deepEqual(result, { ...login, state: { phase: "device", url: "https://auth.openai.com/codex/device", code: "ABCD-1234" } });
+    assert.deepEqual(await request({ ...login, action: "cancel" }), { ...login, state: { phase: "cancelled" } });
   } finally { process.env = previous; }
   const nativeSessionId = randomUUID();
   assert.deepEqual(await request({ operation: "session-launch-info", nativeSessionId }), { operation: "session-launch-info", nativeSessionId, launch: null });
@@ -455,10 +470,16 @@ test("legacy workspace declarations never receive unsupported requests or lose t
     body: JSON.stringify({ operation: "session-open", id: randomUUID(), launcher: "tmux" }),
   });
   assert.equal(launch.status, 409);
-  socket.send(JSON.stringify({ type: "snapshot", machineId, sessions: [], workspace: true, workspaceVersion: 2, backgroundSessions: true }));
+  socket.send(JSON.stringify({ type: "snapshot", machineId, sessions: [], workspace: true, workspaceVersion: 2, backgroundSessions: true, agentSettings: true }));
   const updated = once(socket, "message");
   socket.send(JSON.stringify({ type: "heartbeat" }));
   await updated;
+  const signIn = await fetch(`${origin}/api/machines/${machineId}/workspace`, {
+    method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ operation: "agent-login", id: randomUUID(), agent: "copilot", action: "start" }),
+  });
+  assert.equal(signIn.status, 409);
+  assert.match((await signIn.json() as { error: string }).error, /updated daemon/);
   const fork = await fetch(`${origin}/api/machines/${machineId}/workspace`, {
     method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ operation: "session-fork", id: randomUUID(), source: { sessionId: "source", generation: "one" }, launcher: "tmux" }),

@@ -2,7 +2,7 @@ import { Show, createEffect, createMemo, createSignal, onCleanup } from "solid-j
 import { projectKey } from "../../../../src/protocol/favorites.ts";
 import { issueKey, type Project, type ProjectTarget } from "../../../../src/protocol/projects.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { closeDialog, view } from "../../app/state.ts";
+import { closeDialog, issueAgentOpen, view } from "../../app/state.ts";
 import { Button } from "../../components/index.ts";
 import { CreateIssue } from "./issue-create.tsx";
 import { singleLineIssueText } from "./issues-model.ts";
@@ -105,7 +105,9 @@ export function SessionIssues(props: Props) {
         <Button class="button text-button compact session-issue" onClick={() => {
           if (source() !== session) return;
           closeDialog("inspector-dialog");
-          props.actions().openProject(projectKey(session.machineId, session.cwd), id);
+          if (issueAgentOpen() && view.issueAgent?.id === session.id && view.issueAgent.issueId === id) {
+            props.actions().issueAgent.returnToIssue();
+          } else props.actions().openProject(projectKey(session.machineId, session.cwd), id);
         }}>{issueKey(session, id)} {title}</Button>
       }</Show>
       <Show when={failed()}><Button class="button text-button compact" onClick={() => setRetry(value => value + 1)}>Retry issues</Button></Show>

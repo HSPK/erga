@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { agentSchema, agentSettingsQuery, agentSettingsReply, launchModelSchema, nativeAgentSchema, nativeLaunchSchema } from "./agent-settings.js";
+import { agentSettingsQuery, agentSettingsReply, launchModelSchema, nativeAgentSchema, nativeLaunchSchema } from "./agent-settings.js";
+import { agentLoginQuery, agentLoginReply } from "./agent-login.js";
 import { FILE_SERVE_CHUNK_BYTES, FILE_UPLOAD_MAX_BYTES } from "./local-report-protocol.js";
 
 const path = z.string().max(4096).refine(value => !value.includes("\0"));
@@ -52,6 +53,7 @@ export const sessionLaunchSchema = z.object({
   id, cwd: path, nativeSessionId: id, launcher: sessionLauncherKindSchema, attach: z.string().min(1).max(8192),
 }).strict();
 export const workspaceQuerySchema = z.discriminatedUnion("operation", [
+  agentLoginQuery,
   agentSettingsQuery,
   z.object({ operation: z.literal("info") }).strict(),
   z.object({ operation: z.literal("session-capabilities") }).strict(),
@@ -93,10 +95,11 @@ export const workspaceQuerySchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("search"), id, path: path.optional(), query: z.string().min(1).max(512).refine(value => !/[\0\r\n]/.test(value)),
     regex: z.boolean().optional(), caseSensitive: z.boolean().optional(), hidden: z.boolean().optional(), glob: z.string().max(256).refine(value => !value.includes("\0")).optional() }).strict(),
   z.object({ operation: z.literal("search-cancel"), id }).strict(),
-  z.object({ operation: z.literal("terminal-open"), id, cwd: path.optional(), loginAgent: agentSchema.optional(), ...size }).strict(),
+  z.object({ operation: z.literal("terminal-open"), id, cwd: path.optional(), ...size }).strict(),
   z.object({ operation: z.literal("terminal-close"), id }).strict(),
 ]);
 export const workspaceReplySchema = z.discriminatedUnion("operation", [
+  agentLoginReply,
   agentSettingsReply,
   z.object({ operation: z.literal("session-capabilities"), available: z.boolean(), root: path.optional(), reason: z.string().max(512).optional(),
     background: z.literal(true).optional(), fork: z.literal(true).optional(), resume: z.literal(true).optional(), herdrTargets: z.literal(true).optional(),

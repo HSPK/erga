@@ -55,8 +55,9 @@ export const pageStateSchema = z.object({
     .transform(page => page === "focus" ? "sessions" : page),
   projectId: z.string().max(26000).optional(),
   openIssueWindows: z.array(target.extend({
-    projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), maximized: z.boolean(), panel: panelKind.optional(),
-  }).strict()).max(24).optional(),
+    projectId: z.string().min(1).max(26000), issueId: z.number().int().positive(), panel: panelKind.optional(),
+    maximized: z.boolean().optional(),
+  }).strict().transform(({ maximized, ...conversation }) => conversation)).max(24).optional(),
   sidebarOpen: z.boolean(), sidebarCollapsed: z.boolean(), filtersOpen: z.boolean(),
   issueSidebar: issueSidebar.optional(),
   navigationCollapsed: z.boolean().optional(),
@@ -118,6 +119,7 @@ export const readingStateSchema = pageStateSchema.pick({
   // Read pins from the browser-only version once; new snapshots omit them.
   messagePins: z.array(z.tuple([z.string().min(1).max(512), z.array(messagePositionSchema).max(64)])).max(100).optional(),
   issueSidebarActive: z.boolean().optional(),
+  // Accept old window sizes without restoring them.
   issueWindow: z.object({ width: z.number().int().positive().nullable(), height: z.number().int().positive().nullable() }).strict().optional(),
 });
 export type SavedReadingState = z.infer<typeof readingStateSchema>;
@@ -153,11 +155,8 @@ export function mergeReadingState(previous: SavedReadingState | null, stored: Sa
   const sessionPanelStates = mergeKeyedStates(previous?.sessionPanelStates, stored.sessionPanelStates, incoming.sessionPanelStates);
   const issueSidebarActive = (previous?.issueSidebarActive ?? false) === incoming.issueSidebarActive
     ? stored.issueSidebarActive ?? incoming.issueSidebarActive : incoming.issueSidebarActive;
-  const issueWindow = previous?.issueWindow?.width === incoming.issueWindow?.width && previous?.issueWindow?.height === incoming.issueWindow?.height
-    ? stored.issueWindow ?? incoming.issueWindow : incoming.issueWindow;
   return { ...incoming,
     ...(issueSidebarActive === undefined ? {} : { issueSidebarActive }),
-    ...(issueWindow === undefined ? {} : { issueWindow }),
     ...(expandedProjects === undefined ? {} : { expandedProjects }),
     ...(projectOrder === undefined ? {} : { projectOrder }),
     ...(sessionOrder === undefined ? {} : { sessionOrder }),

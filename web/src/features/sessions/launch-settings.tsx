@@ -66,7 +66,8 @@ export function TmuxTargetFields(props: {
 
 export function SessionLaunchSettingsPanel(props: {
   machineId: string; active: boolean; online: boolean; actions: MachineActions; launcherOnly?: boolean;
-  models?: ModelOption[]; modelsLoading?: boolean; modelHint?: string; modelRevision?: number;
+  models?: ModelOption[]; modelsLoading?: boolean; modelHint?: string; modelOnly?: boolean;
+  onModelSaved?(): void;
 }) {
   const [settings, setSettings] = createSignal<SessionLaunchSettings>();
   const [launcher, setLauncher] = createSignal<SessionLauncherKind>("tmux");
@@ -121,7 +122,7 @@ export function SessionLaunchSettingsPanel(props: {
     } catch (failure) { if (token === version && !controller.signal.aborted) setError(machineError(failure)); }
     finally { if (token === version) setLoading(false); }
   }
-  createEffect(on([activeId, () => props.modelRevision], ([id]) => void load(id)));
+  createEffect(on(activeId, id => void load(id)));
   createEffect(() => {
     if (!view.signedIn) { confirmed.clear(); writes.clear(); }
   });
@@ -160,11 +161,14 @@ export function SessionLaunchSettingsPanel(props: {
           operation: "session-launch-settings", settings: { ...next, revision: current.revision },
         });
         if (reply.operation !== "session-launch-settings") throw new Error("Launch settings not confirmed.");
-        if (!writes.has(id)) return;
         current = reply.settings;
+        if (view.signedIn) rememberLaunchModel(id, current, activeId() === id ? props.models : undefined);
+        if (!writes.has(id)) return;
         confirmed.set(id, current);
-        rememberLaunchModel(id, current, activeId() === id ? props.models : undefined);
-        if (token === version) setSettings(current);
+        if (token === version) {
+          setSettings(current);
+          if (props.modelOnly && !pending.next) props.onModelSaved?.();
+        }
       }
     } catch (failure) {
       if (!writes.has(id)) return;
@@ -197,20 +201,21 @@ export function SessionLaunchSettingsPanel(props: {
       if (event.target instanceof HTMLInputElement && event.target.type === "text" && event.key === "Enter" && !event.isComposing) event.target.blur();
     }}>
     <Show when={props.online || props.models}>
-      <Show when={props.launcherOnly} fallback={
+      <Show when={!props.modelOnly && !props.launcherOnly}>
         <LaunchChoice<SessionLauncherKind> label="Default launcher" value={settings() && launcher()}
           disabled={launcherDisabled()} options={launcherOptions} change={changeLauncher} />
-      }>
+      </Show>
+      <Show when={props.launcherOnly}>
         <PreferenceRow label="Default launcher" for="settings-launcher">
           <SelectControl id="settings-launcher" label="Default launcher" options={launcherOptions}
             value={settings()?.defaultLauncher === undefined ? undefined : launcher()} disabled={launcherDisabled()}
             placeholder={loading() ? "Loading..." : "Unavailable"} contentClass="form-select-menu" onChange={changeLauncher} />
         </PreferenceRow>
       </Show>
-      <Show when={settings() && settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
-      <Show when={props.models}>
+      <Show when={!props.modelOnly && settings() && settings()?.defaultLauncher === undefined}><p class="field-help">Update this machine's daemon to save a default launcher.</p></Show>
+      <Show when={props.modelOnly}>
         <PreferenceRow label="Copilot launch model" for="settings-launch-model">
-          <DefaultModelPicker launch machineId={props.machineId} models={props.models ?? []} loading={props.modelsLoading}
+          <DefaultModelPicker machineId={props.machineId} models={props.models ?? []} loading={props.modelsLoading}
             disabled={!canEditModel()} unavailable={settings()?.defaultModel !== undefined ? undefined : loading() ? "Loading..." : "Unavailable"}
             model={model().defaultModel} effort={model().defaultReasoningEffort} tier={model().defaultContextTier}
             apply={(defaultModel, defaultReasoningEffort, defaultContextTier) => {
@@ -225,7 +230,7 @@ export function SessionLaunchSettingsPanel(props: {
         </Show>
       </Show>
       <Show when={!props.online}><p class="field-help">Machine is offline.</p></Show>
-      <Show when={!props.launcherOnly && settings() && launcher() === "tmux"}>
+      <Show when={!props.launcherOnly && !props.modelOnly && settings() && launcher() === "tmux"}>
         <TmuxTargetFields inline value={target()} change={changeTarget} disabled={loading() || conflict()} />
       </Show>
       <Show when={error()}><p class="field-help" role="alert">{error()}</p></Show>

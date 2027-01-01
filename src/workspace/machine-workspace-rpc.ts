@@ -27,7 +27,8 @@ export class MachineWorkspaceProxy {
         this.pending.delete(requestId);
         if (error) reject(error); else if (data) resolve(data);
       };
-      const target = query.operation === "agent-settings" ? { operation: query.operation, agent: query.agent } : query;
+      const target = query.operation === "agent-settings" ? { operation: query.operation, agent: query.agent } :
+        query.operation === "agent-login" ? { operation: query.operation, agent: query.agent, id: query.id, action: "status" as const } : query;
       this.pending.set(requestId, { socket, machineId, query: target, finish });
       if (!sendWire(socket, { type: "machine-workspace-request", requestId, machineId, query })) finish(new HttpError(409, "Machine disconnected; request was not retried"));
     });
@@ -38,8 +39,8 @@ export class MachineWorkspaceProxy {
     if (pending.socket !== socket || pending.machineId !== message.machineId || this.owner(message.machineId) !== socket) throw new Error("Machine workspace response ownership mismatch");
     const result = message.result;
     if (result.status === "error") { pending.finish(new HttpError(result.httpStatus, result.error)); return; }
-    if (result.data.operation !== pending.query.operation || pending.query.operation === "agent-settings" &&
-      (result.data.operation !== "agent-settings" || result.data.agent !== pending.query.agent) || "id" in pending.query &&
+    if (result.data.operation !== pending.query.operation || "agent" in pending.query &&
+      (!("agent" in result.data) || result.data.agent !== pending.query.agent) || "id" in pending.query &&
       (!("id" in result.data) || result.data.id !== pending.query.id) || "nativeSessionId" in pending.query &&
       (!("nativeSessionId" in result.data) || result.data.nativeSessionId !== pending.query.nativeSessionId)) throw new Error("Machine workspace response target mismatch");
     pending.finish(undefined, result.data);

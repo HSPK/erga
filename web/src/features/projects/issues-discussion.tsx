@@ -73,7 +73,7 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
     const next = recordActivity(changeIssueSession(props.issue, action, id), `${note}: ${title.slice(0, 256)}`);
     const current = agent();
     if (add && generation && !current) {
-      cancelPreview = p.agent.preview({ projectId: view.projectId, issueId: props.issue.id, id, generation, maximized: false });
+      cancelPreview = p.agent.preview({ projectId: view.projectId, issueId: props.issue.id, id, generation });
     }
     const saved = await p.save(updateIssue(p.plan, next));
     const dismissed = cancelPreview && !cancelPreview();
@@ -85,15 +85,32 @@ export function IssueSessions(props: { planning: PlanningProps; issue: ProjectIs
   function SessionLink(id: string) {
     const session = createMemo(() => view.projectSessions.find(row => row.id === id));
     const title = () => session()?.title ?? "Unavailable session";
-    const open = () => agent()?.id === id;
+    function open() {
+      const target = session();
+      if (!target) return;
+      p.agent.open(props.issue.id, id, target.generation);
+      // Selection runs while the session is still hidden. Move focus after the opener disappears.
+      if (agent()?.id === id) document.getElementById("events")?.focus({ preventScroll: true });
+    }
     return <div class="issue-link-row" data-session-id={id}>
-      <Button class="project-inline chip issue-session-pill" aria-label={`${open() ? "Collapse" : "Open"} session ${title()}`}
-        aria-expanded={open()} aria-controls="sessions-page" aria-description={session()?.status ?? "Unavailable"}
-        disabled={!session() || pending()} onClick={() => open() ? p.agent.close() : p.agent.open(props.issue.id, id, session()!.generation)}>
+      <Button class="project-inline chip issue-session-pill" aria-label={`Open session ${title()}`}
+        aria-controls="sessions-page" aria-description={session()?.status ?? "Unavailable"}
+        disabled={!session() || pending()} onClick={open}>
         <SessionDot session={session()} /><span ref={textHint}>{title()}</span>
       </Button>
-      <Button class="button chip icon-button" aria-label={`Unlink session ${title()}`}
-        disabled={p.disabled || p.saving || pending() || creating()} onClick={() => void link(id, "unlink")}><Icon name="close" /></Button>
+      <DropdownMenu placement="bottom-end" gutter={6} modal={false}>
+        <DropdownMenu.Trigger class="button chip icon-button" aria-label="Agent actions"
+          disabled={p.disabled || p.saving || pending() || creating()}>
+          <Icon name="ellipsis" />
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content class="context-menu" aria-label="Agent actions" ref={stabilizeMenuPointer}>
+            <DropdownMenu.Item class="context-item" aria-label={`Unlink session ${title()}`} onSelect={() => void link(id, "unlink")}>
+              <Icon name="close" />Unlink session
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu>
     </div>;
   }
   return <section class="issue-sessions" aria-label="Issue agent">

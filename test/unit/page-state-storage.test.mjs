@@ -133,12 +133,14 @@ test("a passive tab cannot undo a sidebar mode change, but switching back to Pro
   assert.deepEqual(mergeReadingState(issues, issues, projects), projects);
   assert.deepEqual(mergeReadingState(issues, projects, issues), projects);
 });
-test("a passive tab preserves the floating issue window size and an explicit reset clears it", () => {
+test("legacy floating windows restore the issue conversation and drafts without the old layout", () => {
+  const conversation = { projectId: "project", issueId: 1, id: "session", generation: "old", panel: "files" };
+  const saved = pageStateSchema.parse({ ...snapshot(), openIssueWindows: [{ ...conversation, maximized: false }] });
+  assert.deepEqual(saved.openIssueWindows, [conversation]);
+  assert.deepEqual(pageStateSchema.parse(saved).drafts, snapshot().drafts);
   const base = { version: 1, scope: "a".repeat(64), selection: null, reading: null };
-  const resized = { ...base, issueWindow: { width: 530, height: 600 } };
-  const reset = { ...base, issueWindow: { width: null, height: null } };
-  assert.deepEqual(mergeReadingState(base, resized, base), resized);
-  assert.deepEqual(mergeReadingState(resized, resized, reset), reset);
+  const resized = readingStateSchema.parse({ ...base, issueWindow: { width: 530, height: 600 } });
+  assert.deepEqual(mergeReadingState(base, resized, base), base);
 });
 test("shared reading storage can be saved again after another tab removes its cached entry", () => {
   const shared = fixture();

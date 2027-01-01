@@ -24,6 +24,32 @@ async function expectMeter(meter, value, max, fillPercent) {
   expect(fill).toBeCloseTo(fillPercent, 1);
 }
 test.beforeEach(async ({ request }) => { await control(request, "reset"); });
+for (const missing of ["stale", "unsupported"]) test(`quota checks ${missing} session capabilities without asking for an extension reload`, async ({ page, request }) => {
+  let hideQuota = true, checks = 0;
+  await page.route(/\/api\/sessions(?:\?.*)?$/, async route => {
+    const response = await route.fetch(), data = await response.json();
+    if (data.sessions && !data.baseVersion) checks++;
+    const row = data.sessions?.find(item => item.id === PAYMENTS);
+    if (row && hideQuota) row.capabilities.inspection = row.capabilities.inspection.filter(kind => kind !== "quota");
+    await route.fulfill({ response, json: data });
+  });
+  await login(page);
+  await page.locator("#model-settings").click();
+  const before = checks;
+  hideQuota = missing === "unsupported";
+  await page.locator("#usage-toggle").click();
+  const quota = page.getByRole("region", { name: "Quota usage" });
+  await expect.poll(() => checks).toBeGreaterThan(before);
+  if (hideQuota) {
+    await expect(quota).toContainText("Quota is unavailable for this session.");
+    expect((await control(request, "commands")).inspectionReads.filter(read => read.kind === "quota")).toHaveLength(0);
+    hideQuota = false;
+    await quota.getByRole("button", { name: "Refresh quota" }).click();
+  }
+  await expect(quota).toContainText("25 / 100 requests");
+  await expect(quota).not.toContainText("Reload");
+});
+
 test("unknown effort is not inferred from catalogue defaults and zero duration has no invented throughput", async ({ page, request }) => {
   await control(request, "session", { id: PAYMENTS, patch: {
     models: [{ id: "gpt-fixture", name: "Fixture model", supportedReasoningEfforts: ["low", "high"], defaultReasoningEffort: "high" }],

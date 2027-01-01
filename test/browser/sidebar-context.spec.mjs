@@ -275,11 +275,12 @@ test("same-named project folders stay separate without adding path prefixes", as
   await expect(page.locator('.project-group[data-project="/workspace/services/payments-api"] .project-name')).toHaveText("payments-api");
   await expect(page.locator('.project-group[data-project="/workspace/documentation/payments-api"] .project-name')).toHaveText("payments-api");
   expect(await page.locator(".project-toggle").first().getAttribute("title")).toBeNull();
-  const bounds = await page.evaluate(() => ({
-    toolbar: document.querySelector(".sidebar-toolbar").getBoundingClientRect().bottom,
-    project: document.querySelector(".project-toggle").getBoundingClientRect().top,
-  }));
-  expect(bounds.project).toBe(bounds.toolbar);
+  const gap = await page.evaluate(() => {
+    const heading = document.getElementById("sessions-tab");
+    const bottom = heading.getBoundingClientRect().bottom - parseFloat(getComputedStyle(heading, "::before").bottom);
+    return document.querySelector(".project-toggle").getBoundingClientRect().top - bottom;
+  });
+  expect(gap).toBe(6);
   await page.setViewportSize({ width: 320, height: 844 });
   await page.locator("#sidebar-trigger").click();
   for (const label of await page.locator(".project-name").all()) {
@@ -310,6 +311,78 @@ test("pointer toggles animate sidebar groups and folders in both directions unle
       }
     }
   }
+});
+
+for (const width of [1440, 390]) test.describe(`project motion at ${width}px`, () => {
+  test.use({ viewport: { width, height: 900 }, hasTouch: width === 390, isMobile: width === 390 });
+  test("projects reverse in place, exit inert and reopen without stale rows", async ({ page, request }, info) => {
+    await login(page, false);
+    const project = path => page.locator(`#session-list [data-project="${path}"]`);
+    const docs = project("/workspace/docs"), toggle = docs.locator(".project-toggle");
+    const body = docs.locator(".project-sessions");
+    await expect(body).not.toHaveAttribute("data-folding");
+    const activate = button => width === 390 ? button.tap() : button.click();
+    await activate(toggle);
+    await expect(body).toBeHidden();
+    await activate(toggle);
+    await expect(body).not.toHaveAttribute("data-folding");
+    await docs.evaluate(group => {
+      window.originalGroup = group;
+      const animate = Element.prototype.animate;
+      window.transitions = [];
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (this.matches("#session-list .project-group, #project-page")) {
+          window.transitions.push({ element: this, frames, animation });
+          if (this === group && frames.at(-1).opacity === "0") {
+            animation.pause();
+            animation.currentTime = options.duration / 3;
+          }
+        }
+        return animation;
+      };
+    });
+    const move = cwd => control(request, "session", { id: DOCS, patch: { cwd } });
+    await move("/workspace/renamed-docs");
+    await expect(docs).toHaveAttribute("inert");
+    await expect(page.locator(`.session-card[data-session-id="${DOCS}"]`)).toHaveCount(1);
+    expect(await page.evaluate(() => window.transitions.some(t =>
+      t.element.dataset.project === "/workspace/renamed-docs" && t.frames[0].height === "0px" &&
+      parseFloat(t.frames.at(-1).height) > 0 && t.frames.at(-1).opacity === "1"))).toBe(true);
+    const midway = await docs.evaluate(group => ({
+      height: group.getBoundingClientRect().height, opacity: Number(getComputedStyle(group).opacity),
+    }));
+    expect(midway.opacity).toBeGreaterThan(0);
+    expect(midway.opacity).toBeLessThan(1);
+    await move("/workspace/docs");
+    await expect(docs).not.toHaveAttribute("inert");
+    await expect(project("/workspace/renamed-docs")).toHaveCount(0);
+    const reversal = await docs.evaluate(group => {
+      const actions = window.transitions.filter(entry => entry.element === group);
+      return { same: group === window.originalGroup, count: actions.length,
+        start: parseFloat(actions.at(-1).frames[0].height), cancelled: actions[0].animation.playState };
+    });
+    expect(reversal.same).toBe(true);
+    expect(reversal.count).toBe(2);
+    expect(reversal.start).toBeCloseTo(midway.height, 1);
+    expect(reversal.cancelled).toBe("idle");
+    await expect(body.locator(".session-card")).toHaveCount(1);
+    await activate(body.locator(".session-card"));
+    await openSidebar(page);
+    await expect(body.locator(".session-card")).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: info.outputPath("projects.png"), fullPage: true });
+    await activate(docs.locator(".project-open"));
+    await expect(page.locator("#project-page")).toBeVisible();
+    expect(await page.evaluate(() => window.transitions.some(t => t.element.id === "project-page" &&
+      t.frames[0].opacity === "0" && t.frames.at(-1).opacity === "1"))).toBe(true);
+    await openSidebar(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.evaluate(() => { window.transitions.length = 0; });
+    await move("/workspace/other-docs");
+    await expect(docs).toHaveCount(0);
+    await expect(project("/workspace/other-docs")).toBeVisible();
+    expect(await page.evaluate(() => window.transitions.length)).toBe(0);
+  });
 });
 
 test("keyboard expansion reveals the full list immediately without animating its height", async ({ page }) => {

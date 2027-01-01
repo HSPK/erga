@@ -55,7 +55,8 @@ function finishedLabel(items: readonly TimelineItem[], start: number, end: numbe
 
 // Fold only a complete prompt-to-answer span. Unlabelled prose can be part of the
 // answer, and independent agent rows and errors must remain reachable.
-export function groupReplyActivity(items: readonly TimelineItem[], open: Set<string>, revealKey?: string, preceding?: UserMessageItem) {
+export function groupReplyActivity(items: readonly TimelineItem[], open: Set<string>, revealKey?: string, preceding?: UserMessageItem,
+  keepVisible?: (key: string, members: readonly TimelineItem[]) => boolean) {
   const rows: TimelineItem[] = [];
   // The user index can already cover a prompt outside the first event page.
   let start = preceding?.timestamp ? 0 : -1, failed = 0, commentary = false;
@@ -83,7 +84,7 @@ export function groupReplyActivity(items: readonly TimelineItem[], open: Set<str
       } else if (first && (prompt ? item.replyTo === prompt.key : item.messagePhase === "response")) {
         const key = `work:${item.key}`;
         const members = rows.splice(start);
-        if (revealKey && members.some(row => row.key === revealKey)) open.add(key);
+        if ((revealKey && members.some(row => row.key === revealKey)) || keepVisible?.(key, members)) open.add(key);
         const expanded = open.has(key);
         const replyGroup = { expanded, failed, durationMs: Date.parse(event.timestamp) - Date.parse(origin.timestamp ?? "") };
         rows.push({ key, revision: JSON.stringify([first.revision, replyGroup]), replyGroup,

@@ -26,6 +26,44 @@ const recovery = page => page.getByRole("region", { name: "Message update" });
 
 for (const touch of [false, true]) test.describe(touch ? "touch" : "desktop", () => {
   test.use({ hasTouch: touch, isMobile: touch, viewport: { width: touch ? 390 : 1440, height: 844 } });
+  test("long user messages fold at eight lines and keep the start in view on expansion", async ({ page, request }, info) => {
+    await login(page, request);
+    const text = Array.from({ length: 40 }, (_, i) => `Review item ${i + 1}`).join("\n");
+    await control(request, "events", { type: "user.message", data: { content: text } });
+    const row = page.locator("#events .event.user").filter({ hasText: "Review item 1" });
+    const body = row.locator(".event-content");
+    const toggle = row.getByRole("button", { name: /Show more|Show less/ });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#events .event.user").first().getByRole("button", { name: "Show more" })).toHaveCount(0);
+    const lines = () => body.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight));
+    expect(await lines()).toBeCloseTo(8, 1);
+    await page.screenshot({ path: info.outputPath("user-folded.png"), animations: "disabled", fullPage: true });
+    const top = (await body.boundingBox()).y;
+    if (touch) await toggle.tap();
+    else await toggle.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(lines).toBeCloseTo(40, 1);
+    await expect.poll(async () => Math.abs((await body.boundingBox()).y - top)).toBeLessThan(2);
+    await page.screenshot({ path: info.outputPath("user-expanded.png"), animations: "disabled", fullPage: true });
+    await toggle.scrollIntoViewIfNeeded();
+    if (touch) await toggle.tap();
+    else await toggle.press("Space");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(lines).toBeCloseTo(8, 1);
+    await expect(toggle).toBeInViewport();
+    if (!touch) {
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", { value: { writeText: async value => { window.copiedMessage = value; } } });
+      });
+      await body.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Copy message", exact: true }).click();
+      await expect.poll(() => page.evaluate(() => window.copiedMessage)).toBe(text);
+      await body.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Edit message" }).click();
+      await expect(page.getByRole("textbox", { name: "Edit message" })).toHaveValue(text);
+    }
+  });
+
   test("rewind and edit stay beside the timestamp without shifting or fading the message", async ({ page, request }, info) => {
     await login(page, request);
     const message = page.locator(".event.user").first();
@@ -67,6 +105,22 @@ for (const touch of [false, true]) test.describe(touch ? "touch" : "desktop", ()
       expect(await layout()).toEqual(before);
     }
   });
+});
+
+test("only wrapped user text needs a disclosure when the viewport narrows", async ({ page, request }) => {
+  await login(page, request);
+  const content = "A paragraph of text that wraps on smaller screens. ".repeat(7);
+  await control(request, "events", { type: "user.message", data: { content } });
+  await control(request, "events", { type: "assistant.message", data: { content } });
+  const user = page.locator("#events .event.user").filter({ hasText: content.trim() });
+  await expect(user).toBeVisible();
+  const more = user.getByRole("button", { name: "Show more" });
+  await expect(more).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 812 });
+  await expect(more).toBeVisible();
+  await expect(page.locator("#events .event.assistant .user-message-toggle")).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 844 });
+  await expect(more).toHaveCount(0);
 });
 
 for (const width of [1440, 390]) test(`message controls are removed while Queue remains usable at ${width}px`, async ({ page, request }) => {

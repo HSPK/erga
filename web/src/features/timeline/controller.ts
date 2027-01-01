@@ -195,7 +195,7 @@ export class TimelineController {
       origin: "end", canResumeFollowing: () => this.windowReady && !this.loading && this.window.newest >= this.live.newest,
       render: (item, existing) => render.event(item, existing, key => {
         readReplyActivity(this, key, () => toggleToolGroup(this.list, key, anchor => this.paint(false, anchor)));
-      }),
+      }, this.list),
       prepare: render.prepareMarkdown,
       dispose: render.disposeEvent,
       estimate: (item) => item.agentTask ? 32 : item.speakerHeader ? item.runProgress || item.waitingForReply ? 64 : 40 : item.tool || item.replyGroup ? 28 : item.event.type === "assistant.message" ? 90 + Math.min(350, (item.messageText ?? messageText(item.event.data)).length / 3) : 70,
@@ -236,7 +236,10 @@ export class TimelineController {
         if (!following) this.mainTail = false;
         this.scrollState.scroll(following, bottom);
         if (this.loading) return;
-        if (following && this.window.newest >= this.live.newest) this.mainTail = true;
+        if (following && this.window.newest >= this.live.newest) {
+          if (!this.mainTail && this.preview) this.schedulePaint();
+          this.mainTail = true;
+        }
         this.fillDirection = direction ?? (top < bottom ? "older" : "newer");
         if (!this.filling) this.fillCursor = null;
         this.fillViewport();

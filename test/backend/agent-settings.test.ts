@@ -97,26 +97,85 @@ process.stdin.on("data", chunk => {
   assert.equal(await readFile(join(home, "methods"), "utf8"), "ping\nauth.getStatus\naccount.getAllUsers\n");
 });
 
-test("login terminals use the fixed native commands once, with no inherited API key or shell fallback", async t => {
+test("agent login uses fixed non-terminal commands once and exposes only the matching browser challenge", async t => {
   const { home } = await fixture(t);
   const workspace = await MachineWorkspace.create(home, new SessionLauncher(join(home, "erga")));
   process.env.OPENAI_API_KEY = "fixture-only";
+  const browser = "https://claude.com/cai/oauth/authorize?state=fixture-state&code_challenge=fixture&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback";
+  const prompts = {
+    copilot: "To authenticate, visit https://github.com/login/device and enter code ABCD-EFGH",
+    codex: "Open https://auth.openai.com/codex/device\nEnter your one-time code\n1234-5678",
+    claude: browser,
+  };
+  assert.equal(workspaceQuerySchema.safeParse({ operation: "terminal-open", id: randomUUID(), loginAgent: "copilot", cols: 80, rows: 20 }).success, false);
   try {
-    for (const loginAgent of ["copilot", "codex", "claude"] as const) {
-      await writeFile(join(home, loginAgent), `#!/bin/sh
-printf '%s:%s:%s\\n' "${loginAgent}" "$*" "$OPENAI_API_KEY" >> "$HOME/logins"
+    for (const agent of ["copilot", "codex", "claude"] as const) {
+      await writeFile(join(home, agent), `#!/bin/sh
+if [ -t 0 ] || [ -t 1 ]; then exit 2; fi
+printf '%s:%s:%s\\n' "${agent}" "$*" "$OPENAI_API_KEY" >> "$HOME/logins"
+echo 'private-output'
+printf '\\033[1m%s\\033[0m\\n' '${prompts[agent]}' >&2
 read answer
+test "$answer" = 'fixture-code#fixture-state'
 `, { mode: 0o700 });
-      const query = { operation: "terminal-open", id: randomUUID(), loginAgent, cols: 80, rows: 20 } as const;
+      const query = { operation: "agent-login", id: randomUUID(), agent, action: "start" } as const;
+      const status = async () => {
+        const reply = await workspace.run({ ...query, action: "status" });
+        assert.equal(reply.operation, "agent-login");
+        return reply.state;
+      };
       await workspace.run(query);
       await workspace.run(query);
-      await assert.rejects(workspace.run({ ...query, loginAgent: undefined, cwd: home }), /another request/);
+      assert.throws(() => workspace.guardUpdate(), /sign-in/);
+      await assert.rejects(workspace.run({ ...query, id: randomUUID() }), /already in progress/);
+      await assert.rejects(workspace.run({ ...query, agent: agent === "claude" ? "copilot" : "claude", action: "status" }), /expired/);
+      for (let i = 0; i < 100 && (await status()).phase === "starting"; i++) await delay(10);
+      if (agent === "claude") {
+        assert.deepEqual(await status(), { phase: "browser", url: browser });
+        const submit = { ...query, action: "submit", code: "fixture-code#fixture-state" } as const;
+        await workspace.run(submit);
+        await assert.rejects(workspace.run(submit), /not waiting/);
+        for (let i = 0; i < 100 && (await status()).phase === "finishing"; i++) await delay(10);
+        assert.deepEqual(await status(), { phase: "complete" });
+      } else {
+        assert.deepEqual(await status(), agent === "copilot"
+          ? { phase: "device", url: "https://github.com/login/device", code: "ABCD-EFGH" }
+          : { phase: "device", url: "https://auth.openai.com/codex/device", code: "1234-5678" });
+        await workspace.run({ ...query, action: "cancel" });
+        await workspace.run(query);
+        assert.deepEqual(await status(), { phase: "cancelled" });
+      }
+      workspace.guardUpdate();
     }
-    const logins = () => readFile(join(home, "logins"), "utf8").catch(() => "");
-    for (let i = 0; i < 100 && (await logins()).trim().split("\n").length < 3; i++) await delay(10);
-    assert.deepEqual((await logins()).trim().split("\n").sort(),
-      ["claude:auth login:", "codex:login --device-auth:", "copilot:login --device-code:"]);
+    const info = await workspace.run({ operation: "info" });
+    assert.equal(info.operation, "info");
+    assert.deepEqual(info.terminals, []);
+    assert.deepEqual((await readFile(join(home, "logins"), "utf8")).trim().split("\n").sort(),
+      ["claude:auth login --claudeai:", "codex:login --device-auth:", "copilot:login --device-code:"]);
   } finally { workspace.close(); }
+});
+
+test("agent login fails closed for an unsupported link, late start, or missing CLI", async t => {
+  const { home } = await fixture(t);
+  const workspace = await MachineWorkspace.create(home, new SessionLauncher(join(home, "erga")));
+  t.after(() => workspace.close());
+  const query = { operation: "agent-login", id: randomUUID(), agent: "copilot", action: "start" } as const;
+  await workspace.run({ ...query, action: "cancel" });
+  await assert.rejects(workspace.run(query), /changed or expired/);
+  await writeFile(join(home, "copilot"), `#!/bin/sh
+echo 'Open https://github.com.invalid/login/device and enter code ABCD-EFGH'
+echo 'private-output'
+`, { mode: 0o700 });
+  for (const agent of ["copilot", "codex"] as const) {
+    const start = { ...query, agent, id: randomUUID() };
+    let reply = await workspace.run(start);
+    for (let i = 0; i < 100 && reply.operation === "agent-login" && reply.state.phase === "starting"; i++) {
+      await delay(10);
+      reply = await workspace.run({ ...start, action: "status" });
+    }
+    assert.equal(reply.operation, "agent-login");
+    assert.deepEqual(reply.state, { phase: "failed", reason: agent === "codex" ? "unavailable" : "unsupported" });
+  }
 });
 
 test("Copilot native and erga launches use the same qualified model and preserve other providers", async t => {

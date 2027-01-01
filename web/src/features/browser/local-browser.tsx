@@ -1,13 +1,13 @@
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Portal } from "solid-js/web";
-import { previewAddress } from "../../../../src/protocol/browser-preview.ts";
+import { loopbackHost, previewAddress } from "../../../../src/protocol/browser-preview.ts";
 import { Button, EmptyState, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { scrollHeader } from "../../components/header-trail.tsx";
 import { nextTabIndex } from "../../shared/tab-navigation.ts";
 import { FileToolbar } from "../machines/file-toolbar.tsx";
 import { connectPreview, type PreviewRequest } from "./preview-connection.ts";
 import { browserState } from "./session-state.ts";
-import { openPreviewShares } from "./share-dialog.tsx";
+import { openPreviewShares, shareableAddress } from "./share-dialog.tsx";
 import "./local-browser.css";
 
 export interface BrowserTabActions {
@@ -71,7 +71,7 @@ export function LocalBrowser(props: BrowserProps) {
     if (index >= 0) props.change(tabs().map(tab => tab.address()), index, props.expanded);
     props.actions({
       add: () => add(), close: () => close(active()),
-      share: active().address() ? () => openPreviewShares(props.machineId, active().address()) : undefined,
+      share: shareableAddress(active().address()) ? () => openPreviewShares(props.machineId, active().address()) : undefined,
       canAdd: tabs().length < 8 && !tabs().some(tab => !tab.address()),
       canClose: tabs().length > 1 || !!active().address(),
     });
@@ -105,6 +105,7 @@ export function LocalBrowser(props: BrowserProps) {
           const caption = () => {
             if (!tab.address()) return "New tab";
             const url = new URL(tab.address());
+            if (!loopbackHost.safeParse(url.hostname).success) return label();
             return (url.port || "80") + label().slice(url.host.length);
           };
           return <span class="session-file-tab" data-active={active() === tab}>
@@ -147,7 +148,7 @@ function BrowserPage(props: Pick<BrowserProps, "machineId" | "request"> & { tab:
   }
   function open(value: string, at?: number) {
     const address = previewAddress(value);
-    if (!address) { setError("Enter a local HTTP address or a port from 1 to 65535."); return; }
+    if (!address) { setError("Enter a local HTTP address, a private IPv4 HTTP address or a port from 1 to 65535."); return; }
     disconnect?.();
     frame.src = "about:blank";
     if (at !== undefined) setIndex(at);

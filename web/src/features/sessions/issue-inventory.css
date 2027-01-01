@@ -1,10 +1,8 @@
 #sidebar-issues {
   --issue-indent: 10px;
-  --issue-gutter: 6px;
-  margin-inline: calc(-1 * var(--issue-gutter));
+  --issue-gutter: var(--nav-padding);
   gap: 8px;
 }
-#sidebar-issues .project-heading { --nav-padding: var(--issue-gutter); }
 #sidebar-issues .project-name {
   font-size: var(--text-caption);
   font-weight: var(--weight-semibold);

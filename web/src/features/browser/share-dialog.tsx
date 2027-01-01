@@ -1,7 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import {
-  previewAddress, previewPassword, previewShareList, previewTarget, samePreviewTarget,
-  type PreviewShare, type PreviewShareRequest, type PreviewTarget,
+  loopbackHost, previewAddress, previewPassword, previewShareList, previewShareTarget, samePreviewTarget,
+  type PreviewShare, type PreviewShareRequest,
 } from "../../../../src/protocol/browser-preview.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { closeDialog, openDialog, view } from "../../app/state.ts";
@@ -12,20 +12,25 @@ import { failureMessage, RequestFailure } from "../../shared/request.ts";
 import "./share-dialog.css";
 
 const dialogId = "preview-share-dialog";
-const [selection, setSelection] = createSignal<{ target: PreviewTarget; path: string }>();
+type ShareTarget = PreviewShare["target"];
+const [selection, setSelection] = createSignal<{ target: ShareTarget; path: string }>();
 type Props = { request: ApplicationActions["previewShares"] };
+
+export function shareableAddress(href?: string) {
+  return href && loopbackHost.safeParse(previewAddress(href)?.hostname).success ? href : undefined;
+}
 
 export function openPreviewShares(machineId?: string, href?: string) {
   if (machineId && href) {
     const url = previewAddress(href);
-    const target = url && previewTarget.safeParse({ machineId, host: url.hostname, port: Number(url.port || 80) });
+    const target = url && previewShareTarget.safeParse({ machineId, host: url.hostname, port: Number(url.port || 80) });
     if (!url || !target?.success) return;
     setSelection({ target: target.data, path: url.pathname.slice(1) + url.search + url.hash });
   } else setSelection(undefined);
   openDialog(dialogId);
 }
 
-function label(target: PreviewTarget) {
+function label(target: ShareTarget) {
   const machine = view.machine.all.find(item => item.id === target.machineId);
   return `${machine?.alias || machine?.hostname || target.machineId} · ${target.host}:${target.port}`;
 }

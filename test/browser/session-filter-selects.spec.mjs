@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { expandSessionProjects, ISSUE_AGENT } from "./fixtures.mjs";
 import { CONTROL_URL, TEST_TOKEN, PAYMENTS, DOCS, MACHINE, MACHINE_HOSTNAME, OTHER_MACHINE, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
-import { chooseSessionFilter, expectDisclosure, expectMenuSpacing, openSidebar, sidebarColors } from "./panels.mjs";
+import { chooseSessionFilter, expectDisclosure, expectMenuSpacing, expectSidebarAlignment, openSidebar, sidebarColors } from "./panels.mjs";
 
 async function annotate(request, id, tags, revision = 0) {
   const response = await request.put(`/api/sessions/${encodeURIComponent(id)}/annotations`, {
@@ -58,6 +58,85 @@ test.beforeEach(async ({ request }) => {
 });
 for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, () => {
   test.use({ viewport: { width, height: 850 }, isMobile: width < 820, hasTouch: width < 820 });
+  test("consecutive Done selections never replay an exit or lose keyboard focus", async ({ page, request }, info) => {
+    const headers = { authorization: `Bearer ${TEST_TOKEN}` };
+    const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };
+    const data = await (await request.get(`/api/project?${new URLSearchParams(target)}`, { headers })).json();
+    const issues = Array.from({ length: 100 }, (_, index) => ({
+      id: index + 1, title: `Row ${index + 1}`, status: "Todo", priority: "None",
+      description: "", labels: [], sessionIds: [], relations: [], activity: [],
+    }));
+    data.plan = { nextIssue: 101, issues, milestones: [], resources: [], updates: [] };
+    expect((await request.put("/api/project", { headers, data })).ok()).toBe(true);
+    await login(page);
+    await page.locator("#filter-toggle").click();
+    await page.locator("#registry-options").getByRole("button", { name: "Issues", exact: true }).click();
+    await page.locator("#filter-toggle").click();
+    const list = page.locator("#sidebar-issues");
+    const status = id => list.getByRole("button", { name: `Status of Row ${id}` });
+    await expect(page.locator("#sessions-tab")).toHaveText("Issues");
+    await expect(page.locator("#sessions-tab")).toHaveCSS("font-size", width === 1440 ? "12px" : "13px");
+    await expect(page.locator("#sessions-tab")).toHaveCSS("font-weight", "650");
+    const done = page.getByRole("option", { name: "Done", exact: true });
+    await status(100).press("Enter");
+    await done.waitFor();
+    await list.evaluate(group => {
+      const branch = group.querySelector("[data-issue-order-id]");
+      const animate = Element.prototype.animate;
+      window.exits = [];
+      Element.prototype.animate = function (frames, options) {
+        if (this.dataset.issueOrderId && frames[0].height) window.exits.push(this.dataset.issueOrderId);
+        return animate.call(this, frames, options);
+      };
+      window.exitSamples = [];
+      function sample(t) {
+        if (!branch.isConnected) return;
+        window.exitSamples.push({ t, height: branch.getBoundingClientRect().height, opacity: Number(getComputedStyle(branch).opacity) });
+        requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await done.press("Enter");
+    await expect(status(99)).toBeFocused();
+    await status(99).press("Enter");
+    await done.press("Enter");
+    await expect(status(98)).toBeFocused();
+    await expect(list.locator("[data-issue-order-id]")).toHaveCount(98);
+    const { exits, samples } = await page.evaluate(() => ({ exits: window.exits, samples: window.exitSamples }));
+    await info.attach("Done frames", { body: JSON.stringify(samples), contentType: "application/json" });
+    expect(exits).toEqual(["100", "99"]);
+    expect(samples.filter(frame => frame.opacity > 0 && frame.opacity < 1).length).toBeGreaterThan(1);
+    for (const [i, sample] of samples.entries()) if (i) {
+      expect(sample.opacity).toBeLessThanOrEqual(samples[i - 1].opacity);
+      expect(sample.height).toBeLessThanOrEqual(samples[i - 1].height);
+    }
+    await expect(page.locator("#message")).toHaveValue("Keep this draft while filtering");
+    await page.screenshot({ path: info.outputPath("after-done.png"), fullPage: true });
+    await status(98).press("Enter");
+    await list.evaluate(group => {
+      const branch = group.querySelector('[data-issue-order-id="98"]');
+      const observer = new MutationObserver(() => {
+        const exit = branch.getAnimations()[0];
+        if (!exit) return;
+        observer.disconnect();
+        exit.pause();
+        window.pausedExit = exit;
+      });
+      observer.observe(branch, { attributes: true, attributeFilter: ["data-folding"] });
+    });
+    await done.press("Enter");
+    const interruption = await page.locator("#session-search").evaluate(field => {
+      const exit = window.pausedExit;
+      const before = exit.playState;
+      field.focus();
+      field.value = "Row 97";
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      const rows = [...document.querySelectorAll("#sidebar-issues [data-issue-key]")];
+      return { before, after: exit.playState, rows: rows.map(row => row.textContent), focused: document.activeElement === field };
+    });
+    expect(interruption).toEqual({ before: "paused", after: "idle", rows: ["Row 97"], focused: true });
+  });
+
   test("manual issue order moves sibling branches without opening or editing issues", async ({ page, request }, info) => {
     const headers = { authorization: `Bearer ${TEST_TOKEN}` };
     const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };
@@ -320,7 +399,8 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       });
     });
     const before = await geometry();
-    expect(before.map(row => row.indent)).toEqual([12, 22, 32]);
+    await expectSidebarAlignment(page.locator("#sessions-tab"), "#sidebar-issues .project-heading");
+    expect(before.map(row => row.indent)).toEqual([20, 30, 40]);
     expect(before.map(row => row.gap)).toEqual([6, 6, 6]);
     for (const control of [fold, toggle]) {
       const gap = await control.evaluate(el => {
@@ -341,6 +421,14 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       await expect(group.locator(".project-heading")).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(name).toHaveCSS("color", highlighted);
       await expect(projectCaret).toHaveCSS("opacity", restingOpacity);
+      const highlight = (el, pseudo) => {
+        const style = getComputedStyle(el, pseudo);
+        return [style.backgroundColor, style.borderRadius];
+      };
+      const projectHighlight = await group.locator(".project-heading").evaluate(highlight);
+      const heading = page.locator("#sessions-tab");
+      await heading.hover();
+      expect(await heading.evaluate(highlight, "::before")).toEqual(projectHighlight);
       for (const target of [fold.locator(".project-mark"), projectCaret]) {
         await target.hover();
         await expect(projectCaret).toHaveCSS("opacity", "1");
@@ -633,7 +721,7 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await expect(parentField).toHaveText("Parent issue");
     await expect(milestone).toHaveText("Milestone");
   });
-  test("maximized issue navigation follows the assigned session, never sends and falls back to detail", async ({ page, request }, info) => {
+  test("issue conversation navigation follows the assigned session, never sends and falls back to detail", async ({ page, request }, info) => {
     const headers = { authorization: `Bearer ${TEST_TOKEN}` };
     const target = { machineId: MACHINE, cwd: "/workspace/services/payments-api" };
     expect((await request.post(`${CONTROL_URL}/session`, { headers, data: { id: DOCS, patch: { cwd: target.cwd } } })).ok()).toBe(true);
@@ -656,9 +744,8 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await open(1);
     await expect(page.locator("#issue-browser .issue-row")).toHaveCount(0);
     await page.getByRole("button", { name: "Open session Payments API" }).click();
-    await page.getByLabel("Maximize session window").click();
     await open(2);
-    await expect(page.locator("#sessions-page").getByLabel("Restore session window")).toBeVisible();
+    await expect(page.locator(".issue-session-crumb")).toHaveText("Task 2");
     await expect(page.locator("#events")).toContainText("Documentation build");
     await expect(page.locator("#issue-detail")).toHaveCount(0);
     await expect(page.locator("#message")).toHaveValue("");
@@ -695,9 +782,12 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     const url = `/api/project?${new URLSearchParams(target)}`;
     const nested = await (await request.get(url, { headers })).json();
     nested.plan.issues[3].parentId = 3;
+    const parentTitle = "Task 3 with a long parent issue title";
+    nested.plan.issues[2].title = parentTitle;
     expect((await request.put("/api/project", { headers, data: nested })).ok()).toBe(true);
     const chatHeader = page.locator("#session-issue-header");
-    await expect(chatHeader.locator(".issue-parent-crumb .project-crumb")).toHaveText("Task 3");
+    await expect(chatHeader.locator(".issue-parent-crumb .project-crumb")).toHaveText(parentTitle);
+    await expect(chatHeader.locator(".issue-session-crumb")).toBeInViewport({ ratio: 1 });
     await expect(chatHeader.locator(".issue-symbol")).toHaveCount(2);
     if (width === 390) {
       const trail = page.locator(".session-project-trail");
@@ -709,19 +799,19 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
       expect((await title.boundingBox()).width).toBeGreaterThan(40);
     }
     await expect(page.locator("#issue-detail")).toHaveCount(0);
-    await page.screenshot({ path: info.outputPath("maximized-sub-issue.png"), animations: "disabled", fullPage: true });
-    await page.getByLabel("Restore session window").click();
+    await page.screenshot({ path: info.outputPath("sub-issue-conversation.png"), animations: "disabled", fullPage: true });
+    await page.locator(".issue-session-crumb").click();
     await expect(page.locator("#issue-title")).toHaveValue(width === 1440 ? "Renamed during chat" : "Task 4");
-    await page.getByLabel("Maximize session window").click();
-    await chatHeader.getByRole("button", { name: "Task 3", exact: true }).click();
+    await page.locator(".issue-session-pill").click();
+    await chatHeader.getByRole("button", { name: parentTitle, exact: true }).click();
     await expect(page.locator("#sessions-page")).toBeHidden();
-    await expect(page.locator("#issue-title")).toHaveValue("Task 3");
+    await expect(page.locator("#issue-title")).toHaveValue(parentTitle);
     await page.locator("#project-issue-dialog-title button").click();
     await expect(page.locator("#issue-browser .issue-row")).toHaveCount(4);
     await expect(page.locator('[data-issue-id="3"] .issue-open')).toBeFocused();
     expect((await (await request.post(`${CONTROL_URL}/commands`, { headers })).json()).commands).toEqual([]);
   });
-  test("maximized issue windows restore their own panel and the session file workspace", async ({ page, request }, info) => {
+  test("issue conversations restore their own panel and the session file workspace", async ({ page, request }, info) => {
     const headers = { authorization: `Bearer ${TEST_TOKEN}` };
     const { root } = await (await request.post(`/api/machines/${MACHINE}/workspace`, { headers, data: { operation: "info" } })).json();
     for (const id of [PAYMENTS, DOCS]) {
@@ -751,7 +841,6 @@ for (const width of [1440, 390]) test.describe(`issue sidebar at ${width}px`, ()
     await activate(page.locator("#filter-toggle"));
     await open(1);
     await activate(page.getByRole("button", { name: "Open session Payments API" }));
-    await activate(page.getByLabel("Maximize session window"));
     await choose("Files");
     const panel = page.locator("#session-tools-panel");
     await activate(panel.getByRole("treeitem", { name: "src", exact: true }));

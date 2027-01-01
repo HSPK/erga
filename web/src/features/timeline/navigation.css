@@ -80,6 +80,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .button.scroll-to-bottom, .overview-loading, .navigation-busy { animation: none; }
   .history-edge-loading { transition-duration: 0s; }
 }
 @keyframes navigation-dot-pulse { 0%, 70%, 100% { opacity: .4; } 35% { opacity: 1; transform: var(--dot-lift, translateY(-2px)); } }

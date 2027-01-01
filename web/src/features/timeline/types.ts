@@ -1,6 +1,7 @@
 import type {
   TimelineEntry, TimelineItem, TimelineAgentsSnapshot, BridgeEvent, ToolView, UserMessageItem,
 } from "../../domain/model.ts";
+import type { VirtualList } from "./virtual-list.ts";
 
 export interface TimelineUI {
   events: HTMLElement;
@@ -35,7 +36,7 @@ export interface TimelineRenderer {
   isRunning: () => boolean;
   setRunningEntry: (key: string | null) => void;
   isRunningEntry: (key: string) => boolean;
-  event: (item: TimelineItem, existing: HTMLElement | null, toggleGroup?: (key: string) => void) => HTMLElement;
+  event: (item: TimelineItem, existing: HTMLElement | null, toggleGroup?: (key: string) => void, list?: VirtualList<TimelineItem>) => HTMLElement;
   prepareMarkdown?: (item: TimelineItem) => boolean;
   setEventActive?: (element: HTMLElement | null, active: boolean) => void;
   disposeEvent: (element: HTMLElement) => void;

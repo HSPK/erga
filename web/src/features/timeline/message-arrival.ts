@@ -1,4 +1,5 @@
 import type { TimelineItem } from "../../domain/model.ts";
+import { motionMs } from "../../shared/motion.ts";
 import type { VirtualList } from "./virtual-list.ts";
 
 const limit = 8;
@@ -27,9 +28,8 @@ function appendedText(wrapper: HTMLElement, suffix: string) {
 
 function motionOptions(history: boolean) {
   const style = getComputedStyle(document.documentElement);
-  const raw = style.getPropertyValue(history ? "--motion-history" : "--motion-message").trim();
-  const duration = raw.endsWith("ms") ? parseFloat(raw) : raw.endsWith("s") ? parseFloat(raw) * 1000 : NaN;
-  if (!Number.isFinite(duration) || duration <= 0) {
+  const duration = motionMs(style.getPropertyValue(history ? "--motion-history" : "--motion-message"));
+  if (!duration) {
     console.warn("Message entrance skipped: shared motion tokens are unavailable.");
     return;
   }

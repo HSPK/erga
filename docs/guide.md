@@ -49,9 +49,11 @@ In an issue’s **Activity**, type or paste Markdown into a comment to see the f
 
 Issue images keep their original PNG or JPEG data. Other supported image formats are converted to PNG. **New** and **Edit before sending** automatically compress oversized copies for the first message, just like chat. The saved issue stays intact. If there are more than 10 images, **New** opens an editable draft so you can choose which images to send.
 
-Under **Agent**, choose **Assign session** to open an unassigned project session without sending anything. **New** starts a session and sends the saved issue automatically; **Edit before sending** opens a draft instead. Click the agent pill to open its conversation.
+Under **Agent**, choose **Assign session** to open an unassigned project session without sending anything. **New** starts a session and sends the saved issue automatically; **Edit before sending** opens a draft instead.
 
-Each issue can have one agent, and a session can belong to only one issue, even after completion. To reassign, unlink the current session first. Unlinking does not stop it. For another agent, including an independent reviewer, choose **Add sub-issues** and assign a different session.
+Click the agent pill to open the conversation in the issue workspace. The header shows the issue path and agent status. Click the issue title to return to the details without stopping the session. **… → Info** shows the session name, which also appears when you open the session independently. The collapse button in **Files** or another session panel hides only that panel.
+
+Each issue can have one agent, and a session can belong to only one issue, even after completion. To reassign, choose **… → Unlink session** next to the agent pill. Unlinking does not stop the session. For another agent, including an independent reviewer, choose **Add sub-issues** and assign a different session.
 
 On upgrade, each existing issue keeps its previous primary agent. If several issues claim the same session, priority is **In progress**, **In review**, **Todo**, **Backlog**, **Done**, then **Canceled**. The highest issue number breaks ties. Removed links appear in the original issue's **Activity** with their session IDs.
 
@@ -157,12 +159,15 @@ CLI on that machine. Saving changes its user configuration for new native sessio
 not existing conversations. Project settings, profiles, environment variables and
 explicit CLI arguments can override these defaults.
 
-- **Official account:** leave **Default model** blank for the CLI default or
-  enter a model ID. **Sign in** opens the official login flow in a temporary
-  terminal on that machine. **Accounts** lists the users reported by the CLI,
-  marking the current identity when available. Copilot can list multiple users
-  without an open conversation. **Switch account** starts the CLI's own login
-  flow. Complete it before returning to settings to reload the account list.
+- **Official account:** for GitHub Copilot, use **Copilot launch model** to choose
+  a model on the selected machine or restore **Copilot default**. For Codex and
+  Claude Code, enter a model ID or leave it blank for the CLI default.
+  In **Accounts**, choose **Sign in** or **Switch account**. For Copilot and
+  Codex, copy the one-time code and enter it on the provider's site. For Claude
+  Code, follow the authorization link and enter the code if prompted. If the
+  CLI uses a local callback, open the link on the selected machine.
+  The official CLI handles credentials without opening a workspace terminal.
+  Accounts refresh automatically on completion. Cancel or leave the page to stop.
 - **Custom API:** enter the provider's base URL (HTTPS or loopback HTTP) and
   API key. For Codex and Claude Code, click **Test API**, choose a **Default
   model** from the returned list and save. For Copilot, enter the model ID
@@ -380,8 +385,11 @@ erga daemon run --server https://erga.example.com --token-file ~/.config/erga/se
 
 Choose **Browser** in the session panel menu or **Machines → New tab → Browser**.
 Enter a port such as `5173` or a URL like `http://localhost:5173/app?q=1#top`.
-HTTP links to `localhost`, `127.0.0.1` and `[::1]` in chat and workspace terminals
-open on the machine that owns the link, not on the device running your browser.
+You can also enter a private IPv4 HTTP address such as `http://192.168.1.20:8080/`
+(`10.0.0.0/8`, `172.16.0.0/12` or `192.168.0.0/16`). The selected machine
+must be able to reach the service. Password sharing is limited to loopback.
+HTTP links to these addresses, `localhost`, `127.0.0.1` and `[::1]` in chat and
+workspace terminals open on the machine that owns the link, not on your device.
 Use **Panel actions (⋯)** to open or close tabs. Tabs appear in the header
 when more than one is open. In portrait, the same menu's **Expand browser**
 and **Restore split view** switch between the full panel and the conversation
@@ -612,7 +620,8 @@ Choose the machine, project, agent and applicable launcher below the message. **
 you use another existing directory. Nothing starts until you send. Switching
 sessions during startup does not cancel or redirect the first message. To launch
 an empty session or configure a manager target, use **… → Start session**.
-Choose each machine's default launcher and Copilot model under **Settings → Sessions**.
+Choose each machine's default launcher under **Settings → Sessions** and its
+launch model under **Settings → GitHub Copilot**.
 Set [Codex and Claude Code defaults](#agent-settings) in their own settings.
 The model picker also sets reasoning effort and context length when supported.
 Those defaults apply to new sessions, not to resumes, forks or already open

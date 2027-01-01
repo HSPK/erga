@@ -1,4 +1,5 @@
-import { createMemo, Show } from "solid-js";
+import { createMemo, onMount, Show } from "solid-js";
+import { view } from "../../app/state.ts";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
 import { UsageMeter } from "../../components/usage-meter.tsx";
 import { sessionToolsView } from "./controller.ts";
@@ -10,6 +11,13 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
   const slot = () => sessionToolsView.slots.quota;
   const data = () => { const value = slot().data; return value?.kind === "quota" ? value : undefined; };
   const available = () => sessionToolsView.available.includes("quota");
+  const canRecheck = () => sessionToolsView.adapter === "extension";
+  const loading = () => available() ? slot().loading : canRecheck() && Boolean(view.refreshing);
+  const offline = () => view.target.statusState === "restarting" ? "Restarting…" : "Offline";
+  const refresh = () => props.actions().sessionTools.refresh("quota");
+  onMount(() => {
+    if (sessionToolsView.online && !available() && canRecheck()) refresh();
+  });
   const row = createMemo(() => {
     const rows = data()?.rows.filter(item => item.label === "GitHub Copilot · premium_interactions") ?? [];
     return rows.find(item => item.observation === "account_snapshot") ?? rows[0];
@@ -21,10 +29,17 @@ export function QuotaUsage(props: { actions: () => ApplicationActions }) {
   });
   return <section class="quota-usage" aria-label="Quota usage">
     <header class="usage-heading"><h3>Quota usage</h3><Button class="button icon-button quota-refresh" aria-label="Refresh quota"
-      disabled={!available() || !sessionToolsView.online || slot().loading} aria-busy={slot().loading} onClick={() => props.actions().sessionTools.refresh("quota")}><Icon name="refresh" /></Button></header>
-    <Show when={available()} fallback={<p class="field-help">Reload the erga extension to read quota.</p>}>
-      <Show when={!sessionToolsView.online || slot().error}><p class="field-help">{!sessionToolsView.online ? "Offline" : slot().error}</p></Show>
-      <Show when={!data() && slot().loading}><LoadingPlaceholder variant="inline" label="Loading quota usage" /></Show>
+      disabled={!sessionToolsView.online || loading() || !available() && !canRecheck()} aria-busy={loading()} onClick={refresh}><Icon name="refresh" /></Button></header>
+    <Show when={!sessionToolsView.online || slot().error && available()}>
+      <p class="field-help">{!sessionToolsView.online ? offline() : slot().error}</p>
+    </Show>
+    <Show when={sessionToolsView.online && loading() && (!available() || !data())}>
+      <LoadingPlaceholder variant="inline" label="Loading quota usage" />
+    </Show>
+    <Show when={sessionToolsView.online && !available() && !loading()}>
+      <p class="field-help">Quota is unavailable for this session.</p>
+    </Show>
+    <Show when={available()}>
       <Show when={data() && !row()}><p class="field-help">Quota not reported</p></Show>
       <Show when={row()}>{value =>
         <Show when={value().acquisition !== "failed" && value().acquisition !== "unavailable"} fallback={<p class="field-help">Unavailable</p>}>

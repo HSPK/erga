@@ -4,7 +4,7 @@ import { isListedSession } from "../../../../src/sessions/session-visibility.ts"
 import type { RuntimeState, SessionTarget, NamedSession, PendingCommand } from "../../app/runtime-state.ts";
 import { MAX_PENDING_COMMANDS, pendingCommand } from "../../app/runtime-state.ts";
 import { postCommand, rejectedCommand } from "../../app/command-response.ts";
-import { view } from "../../app/state.ts";
+import { setView, view } from "../../app/state.ts";
 import { commandId, supportsSecureIds } from "../../shared/command-id.ts";
 import { requestSessionClose } from "./close-confirmation.tsx";
 import { RequestFailure, failureMessage, type Request } from "../../shared/request.ts";
@@ -23,9 +23,11 @@ interface RestartContext {
 interface LifecycleAttempt {
   epoch: number; record: PendingCommand; title: string; action: "restart" | "exit"; hidden: boolean;
   restore?: () => void; timer?: ReturnType<typeof setTimeout>; checkExit?: boolean;
-  restartWait?: "check" | "unconfirmed";
+  restartWait?: "check" | "released" | "warn" | "unconfirmed";
+  warning?: string;
 }
 const RESTART_CHECK_MS = 6000;
+const RESTART_WARNING_MS = 30000;
 
 export class SessionRestart {
   private readonly context: RestartContext;
@@ -42,7 +44,7 @@ export class SessionRestart {
   restarting(session: SessionTarget & { connected: boolean }) {
     const attempt = this.attempts.get(session.id);
     return attempt?.action === "restart" && attempt.epoch === this.context.state.epoch &&
-      attempt.restartWait !== "unconfirmed" &&
+      (!attempt.restartWait || attempt.restartWait === "check") &&
       (!session.connected || attempt.record.command.generation === session.generation);
   }
   hidden(session: SessionTarget) {
@@ -60,16 +62,28 @@ export class SessionRestart {
         !isListedSession(session) || session.generation !== attempt.record.command.generation)) {
         clearTimeout(attempt.timer); this.attempts.delete(id);
         if (attempt.action === "restart") state.pendingCommands.delete(attempt.record.command.id);
+        if (attempt.warning && view.toast === attempt.warning) setView("toast", "");
       } else if (attempt.restartWait === "check") {
         // Release the UI lock, not the duplicate guard: a queued restart can still execute later.
-        attempt.restartWait = "unconfirmed";
+        attempt.restartWait = "released";
         this.context.restartChanged();
+        this.scheduleCheck(attempt, "warn", RESTART_WARNING_MS - RESTART_CHECK_MS);
+      } else if (attempt.restartWait === "warn") {
+        attempt.restartWait = "unconfirmed";
         const queued = ["accepted", "completed"].includes(attempt.record.status);
-        this.context.notify(`${attempt.title}: ${queued ? "Copilot queued the restart but has not reconnected." : "Restart is not confirmed."} Check the CLI terminal. Nothing was resent.`);
+        attempt.warning = `${attempt.title}: ${queued ? "Copilot queued the restart but has not reconnected." : "Restart is not confirmed."} Check the CLI terminal. Nothing was resent.`;
+        this.context.notify(attempt.warning);
       } else if (attempt.checkExit && attempt.hidden && session.connected) {
         this.reveal(attempt, "CLI exit is still unconfirmed. Nothing was resent.");
       }
     }
+  }
+  private scheduleCheck(attempt: LifecycleAttempt, phase: "check" | "warn", delay: number) {
+    attempt.timer = setTimeout(() => {
+      if (this.attempts.get(attempt.record.command.sessionId) !== attempt || this.context.state.epoch !== attempt.epoch) return;
+      attempt.restartWait = phase;
+      this.context.refresh();
+    }, delay);
   }
   available(session: NamedSession, name: "restart" | "exit" = "restart") {
     const { state } = this.context;
@@ -142,11 +156,7 @@ export class SessionRestart {
       this.context.renderSessions();
     } else {
       this.context.restartChanged();
-      attempt.timer = setTimeout(() => {
-        if (this.attempts.get(target.id) !== attempt || state.epoch !== epoch) return;
-        attempt.restartWait = "check";
-        refresh();
-      }, RESTART_CHECK_MS);
+      this.scheduleCheck(attempt, "check", RESTART_CHECK_MS);
     }
     try {
       const result = await postCommand(request, command);

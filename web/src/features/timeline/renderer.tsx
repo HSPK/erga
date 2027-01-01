@@ -9,6 +9,8 @@ import { BoundedCache } from "./state.ts";
 import { automaticInput, type AutomaticInput } from "./automatic-input.ts";
 import "./automatic-input.css";
 import { ImageMessage, MarkerImages } from "./message-images.tsx";
+import { createUserMessageText } from "./user-message-text.tsx";
+import type { VirtualList } from "./virtual-list.ts";
 import type { ReadMessageImage } from "./message-image-cache.ts";
 import { messageImages } from "../../../../extensions/copilot/message-images.mjs";
 import { Button, Icon, Modal } from "../../components/index.ts";
@@ -89,6 +91,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
   const formulaCache = new FormulaCache();
   const clearMarkdown = () => { markdownCache.clear(); formulaCache.clear(); };
   const expandedNotices = new BoundedCache<string, boolean>(128);
+  const UserMessageText = createUserMessageText();
   const [runningEntry, setRunningEntry] = createSignal<string | null>(null);
   const [messageControls, setMessageControls] = createSignal<MessageControls>();
   const isRunningEntry = createSelector(() => running() ? runningEntry() : null);
@@ -259,7 +262,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     };
     return <div class="markdown">{rendered()}</div>;
   }
-  function Message(props: EntryProps) {
+  function Message(props: EntryProps & { list: VirtualList<TimelineItem> | undefined }) {
     const assistant = createMemo(() => props.entry.event.type === "assistant.message");
     const rawContent = createMemo(() => props.entry.messageText ?? messageText(props.entry.event.data));
     const content = createMemo(() => safe(rawContent()));
@@ -269,6 +272,12 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
     const formId = createUniqueId();
     const showHeader = () => !assistant() || props.entry.showAssistantHeader !== false;
     const context = () => props.entry.ownerAgent?.description ?? props.entry.event.data.agentDescription;
+    const userList = createMemo(() => props.entry.isUserMessage ? props.list : undefined);
+    const textBlock = (text: Accessor<string>, part = 0) => {
+      const list = userList();
+      return list ? <UserMessageText entry={props.entry} list={list} part={part}>{plainMessage(text())}</UserMessageText>
+        : <pre class="event-content">{plainMessage(text())}</pre>;
+    };
     const readState = () => {
       const state = messageReadState(props.entry, content().length);
       return state?.state === "loading" ? null : state;
@@ -283,8 +292,9 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
       </Speaker></Show>
       <Show when={context() && !props.entry.ownerAgent?.toolCallId && showHeader()}><p class="subagent-context">{safe(context())}</p></Show>
       <Show when={controls()?.view.mode === "rewind-edit"} fallback={<Show when={automatic()} fallback={<Show when={assistant()} fallback={
-        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={<pre class="event-content">{plainMessage(content())}</pre>}>
-          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()} renderText={plainMessage} read={readImage!} />
+        <Show when={readImage && messageImages(props.entry.event.data).length} fallback={textBlock(content)}>
+          <ImageMessage entry={props.entry} text={props.entry.event.data.content === "" ? "" : content()}
+            renderText={(text, part) => textBlock(() => text, part)} read={readImage!} />
         </Show>}><MarkdownBody entry={props.entry} text={content()} /></Show>}>
         {input => <Notice entry={props.entry} input={input()} />}
       </Show>}><InlineMessageEditor controller={controls()!} formId={formId} /></Show>
@@ -377,7 +387,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
       <Notice entry={props.entry} input={input()} />
     </article>;
   }
-  function event(entry: TimelineItem, existing?: HTMLElement | null, toggleGroup?: (key: string) => void): HTMLElement {
+  function event(entry: TimelineItem, existing?: HTMLElement | null, toggleGroup?: (key: string) => void, list?: VirtualList<TimelineItem>): HTMLElement {
     const previous = existing && roots.get(existing);
     if (previous) { previous.update(() => entry); return existing; }
     return createRoot(dispose => {
@@ -402,7 +412,7 @@ export function createRenderer({ onAgentOpen, onToolOpen, onToolRead, onToolClos
               ? <Task entry={item()} />
               : eventCategory(entry.event) === "activity"
                 ? <Activity entry={item()} />
-                : <Message entry={item()} />;
+                : <Message entry={item()} list={list} />;
       if (!(element instanceof HTMLElement)) { dispose(); throw new Error("Timeline row did not render an HTML element"); }
       // The active assistant owns one footer, after the last visible body, tool or disclosure.
       insert(element, <AssistantProgress entry={item()} active={active} />, null);

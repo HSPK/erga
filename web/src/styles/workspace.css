@@ -52,7 +52,7 @@
   border: none;
   flex-shrink: 0;
 }
-.sidebar-brand, .sidebar-destination, .group-toggle, .workspace-navigation :is(.project-name, .inventory-row) {
+.sidebar-brand, .sidebar-destination, .workspace-navigation :is(.project-name, .inventory-row) {
   font-size: var(--sidebar-text-size);
   line-height: var(--line-compact);
   font-weight: var(--weight-regular);
@@ -113,6 +113,7 @@
 #workspace-menu-toggle { align-self: flex-start; margin-block: 12px max(0px, 8px - var(--canvas-bottom)); }
 .navigation-group {
   --toolbar-end: var(--nav-inset);
+  --nav-row-width: calc(100cqw - 2 * var(--nav-inset));
   /* Measure gaps from the visible header, not its larger hit area. */
   --header-inset: calc((var(--panel-header-action-size) - var(--sidebar-row-height)) / 2);
   --group-gap: calc(8px - var(--header-inset));
@@ -136,10 +137,18 @@
 }
 .group-toggle {
   --action-highlight-size: var(--sidebar-row-height);
+  font-size: calc(var(--sidebar-text-size) - 1px);
+  font-weight: 650;
+  line-height: var(--line-compact);
   color: var(--muted);
   margin-right: var(--toolbar-end);
-  gap: 4px;
+  gap: var(--nav-gap);
   min-height: var(--panel-header-action-size);
+}
+.group-toggle::before { width: var(--nav-row-width); }
+.group-toggle > .icon-caret {
+  order: -1;
+  flex-basis: var(--nav-icon);
 }
 .group-toggle span { overflow: hidden; text-overflow: ellipsis; }
 .navigation-group:has(.sidebar-toolbar > .icon-button) .group-toggle[aria-expanded="true"] {
@@ -163,6 +172,10 @@
 }
 .group-body .session-browser, .group-body .registry-scroll { flex: 1 1 auto; }
 .group-body .registry-scroll { padding-block: 0; }
+/* Absorb the native scrollbar gutter without moving the row's painted edge. */
+.group-body .registry-scroll > :is(.session-list, .inventory-list) {
+  margin-inline-end: calc(100% - var(--nav-row-width));
+}
 .navigation-group[data-chain] :is(.registry-scroll, .active-filters) {
   overscroll-behavior-y: auto;
 }
@@ -223,6 +236,7 @@
   & .sidebar-toolbar { left: calc(var(--nav-inset) + var(--panel-header-action-size)); width: auto; }
   & .search-field { background: var(--panel); }
   & .group-toggle[aria-expanded="true"] { width: var(--panel-header-action-size); justify-content: center; gap: 0; }
+  & .group-toggle[aria-expanded="true"]::before { width: auto; }
   & .group-toggle[aria-expanded="true"] span { width: 0; }
 }
 
@@ -250,8 +264,8 @@
 }
 #sidebar-trigger:not([hidden]) ~ .workspace-pages {
   & :is(.settings-header, .project-header, .machine-detail-heading, .connection-account-heading, .inbox-heading),
-  &:not(.with-issue-agent:not(.agent-maximized)) .session-page .operation-grid:not([data-session-panel="true"]:is([data-panel-side="left"], [data-panel-side="top"])) .conversation-heading,
-  &:not(.with-issue-agent:not(.agent-maximized)) .session-page :is([data-panel-side="left"], [data-panel-side="top"], [data-single-panel="true"]) .session-tools-heading {
+  & .session-page .operation-grid:not([data-session-panel="true"]:is([data-panel-side="left"], [data-panel-side="top"])) .conversation-heading,
+  & .session-page :is([data-panel-side="left"], [data-panel-side="top"], [data-single-panel="true"]) .session-tools-heading {
     padding-left: calc(var(--sidebar-toggle-size) + var(--panel-header-toolbar-x) + var(--sidebar-toggle-gap));
   }
 }

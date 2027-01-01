@@ -1,0 +1,10 @@
+.user-message-text { overflow: clip; min-width: 0; }
+.user-message-text > span { display: block; }
+.user-message-toggle {
+  grid-column: 1 / -1;
+  justify-self: start;
+  align-self: flex-start;
+  margin-inline-start: -8px;
+}
+.user-message-toggle .ui-icon { width: 14px; height: 14px; }
+.user-message-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }

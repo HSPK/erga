@@ -66,6 +66,7 @@ interface SessionActionsContext {
   selectEmbedded(id: string, restored?: SessionTarget): void;
   refreshEmbedded(): void;
   openInspector: (id?: string) => void;
+  setPage(page: "sessions", focus: boolean): void;
   openSessionFiles: (id: string) => void;
   manualRefresh: (change: SyncChange) => void;
   syncLifecycle: () => void;
@@ -76,7 +77,7 @@ interface SessionActionsContext {
 }
 
 export function createSessionActions(context: SessionActionsContext) {
-  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, openInspector, openSessionFiles, setStarred, setProjectColor, setMessagePinned, persist } = context;
+  const { state, aliases, ui, layout, render, request, confirmedTarget, notice, notify, disconnect, rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, setPage, manualRefresh, openInspector, openSessionFiles, setStarred, setProjectColor, setMessagePinned, persist } = context;
   let modelTarget: SessionTarget | null = null;
   function closeSelection(target: SessionTarget) {
     if (state.selection?.id !== target.id || state.selection.generation !== target.generation) return;
@@ -426,7 +427,10 @@ export function createSessionActions(context: SessionActionsContext) {
     else if ((action === "open" || action === "files") && context.kind === "session") {
       if (state.page === "project" && !allowHistoryChange()) return;
       if (action === "files") openSessionFiles(context.id);
-      else selectSession(context.id);
+      else {
+        if (view.issueAgent?.id === context.id) setPage("sessions", false);
+        selectSession(context.id);
+      }
     }
     else if (action === "info" && context.kind === "session") openInspector(context.id);
     else if (action === "switch-user" && context.kind === "session") sessionUserSwitch.open(context);

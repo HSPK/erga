@@ -28,13 +28,20 @@
   --motion-panel: 180ms;
   --motion-message: 280ms;
   --motion-history: 200ms;
+  --drawer-duration: 200ms;
   --drawer-ease: cubic-bezier(.25, .38, .3, 1);
   --motion-exit: 100ms;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
   --ease-in: cubic-bezier(.4, 0, 1, 1);
 }
 @media (prefers-reduced-motion: reduce) {
-  :root { --motion-hover: 0s; }
+  :root {
+    --motion-hover: 0s;
+    --motion-fast: 0s;
+    --motion-panel: 0s;
+    --motion-exit: 0s;
+    --drawer-duration: 0s;
+  }
 }
 :root[data-keyboard-open="true"] { --canvas-bottom: 0px; }
 :root[data-keyboard-open="true"]:not([data-compact="true"]) .composer { padding-block: 6px; }
@@ -43,7 +50,9 @@
 }
 .button > .ui-icon { transition: transform var(--motion-fast) var(--ease-out), scale var(--motion-fast) var(--ease-out); }
 .button:active:not(:disabled, .inventory-row, .project-toggle) > .ui-icon { scale: .94; transition: none; }
-.button[aria-busy="true"] .icon-refresh { animation: refresh-turn .9s linear infinite; }
+@media (prefers-reduced-motion: no-preference) {
+  .button[aria-busy="true"] .icon-refresh { animation: refresh-turn .9s linear infinite; }
+}
 @keyframes refresh-turn { to { transform: rotate(360deg); } }
 .button[aria-busy="true"] { cursor: progress; }
 @media (hover: hover) and (pointer: fine) {
@@ -660,7 +669,7 @@ body.is-reordering-projects [data-issue-order-id]:not([data-dragging="true"]) > 
   }
   .mobile-merged-header .conversation-heading { gap: var(--sidebar-toggle-gap); }
   .header-connection-dot { flex: 0 0 auto; }
-  .app-layout { --drawer-duration: 200ms; --drawer-offscreen: translate3d(calc(-100% - var(--canvas-left)), 0, 0); }
+  .app-layout { --drawer-offscreen: translate3d(calc(-100% - var(--canvas-left)), 0, 0); }
   .session-panel {
     position: absolute; z-index: 30;
     inset: 0 auto 0 var(--canvas-left);

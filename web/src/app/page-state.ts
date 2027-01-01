@@ -89,13 +89,12 @@ export class PageState {
     if (this.saved?.theme) document.documentElement.dataset.theme = this.saved.theme;
     else delete document.documentElement.dataset.theme;
     this.options.renderTheme();
-    setView("openIssueWindows", this.saved?.openIssueWindows ?? []);
+    setView("openIssueConversations", this.saved?.openIssueWindows ?? []);
     this.progress = this.progressStorage.read(scope);
     setView("issueSidebar", this.saved?.issueSidebar ?? { active: this.progress?.issueSidebarActive ?? false });
     if (!this.saved?.issueOrders && view.issueSidebar.sort === "Priority") setView("issueSidebar", "sort", "Manual");
     // A restored tab can differ from the last choice made in another tab.
     if (this.progress) this.progress.issueSidebarActive = view.issueSidebar.active;
-    setView("issueWindow", this.progress?.issueWindow ?? { width: null, height: null });
     const restoredExpanded = this.saved
       ? (this.saved.expandedProjects ?? (this.saved.collapsedProjects ? [] : this.progress?.expandedProjects ?? []))
       : (this.progress?.expandedProjects ?? []);
@@ -202,7 +201,6 @@ export class PageState {
     const progress: SavedReadingState = { version: snapshot.version, scope: snapshot.scope, selection: snapshot.selection,
       reading: snapshot.reading,
       issueSidebarActive: snapshot.issueSidebar?.active,
-      issueWindow: { ...view.issueWindow },
       expandedProjects: snapshot.expandedProjects,
       projectOrder: snapshot.projectOrder, sessionOrder: snapshot.sessionOrder, issueOrders: snapshot.issueOrders,
       sessionFileStates: snapshot.sessionFileStates, sessionPanelStates: snapshot.sessionPanelStates };
@@ -264,7 +262,7 @@ export class PageState {
       sessionBrowserStates: savedBrowsers(),
       sessionPanelStates: this.options.sessionTools.savedPanels(),
       page: state.page, projectId: view.projectId, sidebarOpen: state.sidebarOpen, sidebarCollapsed: state.sidebarCollapsed,
-      openIssueWindows: view.openIssueWindows,
+      openIssueWindows: view.openIssueConversations,
       sidebarGroups: { ...view.sidebarGroups },
       selectedMachine: view.selectedMachine, selectedAccount: view.selectedAccount,
       filtersOpen: layout.filtersOpen, expandedProjects: [...view.expandedProjects], projectOrder: [...view.projectOrder], sessionOrder: [...view.sessionOrder],

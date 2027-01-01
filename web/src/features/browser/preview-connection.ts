@@ -37,7 +37,7 @@ export function connectPreview(request: PreviewRequest, machineId: string, addre
       typeof path === "string" && path.startsWith("/") && path.length <= 8192) {
       clearTimeout(timeout);
       report(address.origin + path);
-      if (type === "preview-unavailable") fail(`Cannot reach ${address.host}. Check that the HTTP service is running on this machine and reload.`);
+      if (type === "preview-unavailable") fail(`Cannot reach ${address.host} from the selected machine. Check the network and HTTP service, then reload.`);
     } else if (type === "preview-opened" && popup) {
       disposed = true;
       clearTimeout(timeout);

@@ -8,7 +8,7 @@ import { ModelChoices } from "../composer/details.tsx";
 export function DefaultModelPicker(props: {
   machineId: string; models: ModelOption[]; loading?: boolean; disabled: boolean;
   model: string | null | undefined; effort?: string | null; tier?: "default" | "long_context" | null;
-  launch?: boolean; unavailable?: string;
+  unavailable?: string;
   apply(id: string | null, effort: SessionLaunchSettings["defaultReasoningEffort"], tier: SessionLaunchSettings["defaultContextTier"]): void;
 }) {
   const [open, setOpen] = createSignal(false);
@@ -39,12 +39,10 @@ export function DefaultModelPicker(props: {
     supported: true, online: true, error: "", truncated: false,
   };
   createEffect(on(() => props.machineId, () => setOpen(false)));
-  return <PickerPopover id={props.launch ? "settings-launch-model" : "agent-model-picker"}
-    label={props.launch ? "Default model" : "Choose default model"}
-    class={props.launch ? "select-control-trigger" : "button icon-button"}
+  return <PickerPopover id="settings-launch-model" label="Default model" class="select-control-trigger"
     contentLabel="Default model selection" contentClass="composer-popover model-popover" arrowClass="composer-popover-arrow"
     open={open()} onOpenChange={setOpen} placement="bottom-end" disabled={props.disabled}
-    trigger={<>{props.launch && <span>{props.unavailable ?? rows().find(row => row.id === modelId())?.name}</span>}<Icon name="chevron" /></>}>
+    trigger={<><span>{props.unavailable ?? rows().find(row => row.id === modelId())?.name}</span><Icon name="chevron" /></>}>
     {close => <div class="model-picker"><ModelChoices catalog={catalog} active enabled={!props.disabled}
       saved={{ id: modelId(), effort: props.effort, tier: props.tier ?? undefined }}
       apply={(id, effort, tier) => {

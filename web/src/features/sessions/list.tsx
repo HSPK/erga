@@ -1,20 +1,22 @@
 import { For, Show, createComputed, createMemo, createSelector, createSignal, onCleanup } from "solid-js";
 import { textHint } from "../../shared/text-hint.ts";
 import { Button, Icon } from "../../components/index.ts";
-import { InventoryRow, toggleInventorySection } from "../../components/inventory.tsx";
+import { InventoryRow } from "../../components/inventory.tsx";
+import { createInventoryPresence, inventoryDisclosure } from "../../components/inventory-disclosure.ts";
 import { view, setView } from "../../app/state.ts";
 import type { ApplicationActions } from "../../app/contracts.ts";
-import { moveProjectId, moveSessionId, sessionIndicator } from "../../domain/model.ts";
+import { moveProjectId, moveSessionId, sessionIndicator, SESSION_PAGE_SIZE } from "../../domain/model.ts";
 import { favoriteKey, projectKey, type FavoriteTarget } from "../../../../src/protocol/favorites.ts";
 import { animateProjectFlip, animateSessionFlip, sameOrder, startProjectDrag, startSessionDrag } from "../../shared/inventory-reorder.ts";
 import { sidebarProjects } from "./sidebar-projects.ts";
+import { searchMounts } from "./search-mounts.ts";
 import { savedDrafts } from "./conversation-drafts.ts";
 import { projectFolderName } from "../../domain/project-groups.ts";
 import { ProjectLeading } from "../projects/identity.tsx";
 import { AliasInput, sidebarRename } from "./inventory-aliases.tsx";
 
 export interface SessionActionsProps { actions: Pick<ApplicationActions, "selectSession" | "toggleFavorite" | "openProject"> }
-export interface SessionListProps extends SessionActionsProps { selectCreation(id: string): void; projectId?: string }
+export interface SessionListProps extends SessionActionsProps { selectCreation(id: string): void; projectId?: string; viewport?: HTMLElement }
 
 function sameProject(before: ProjectGroupData, after: ProjectGroupData) {
   // Row fields update through the store, so unchanged projects can skip list reconciliation.
@@ -41,23 +43,28 @@ function sameNames(before: Set<string>, after: Set<string>) {
 
 function createSessionSelection() {
   // Solid's createSelector scans all subscribed keys. Only notify the two affected rows.
-  const rows = new Map<string, (selected: boolean) => void>();
+  const rows = new Map<string, { selected: () => boolean; setSelected(value: boolean): void; count: number }>();
   let current = "";
   createComputed(() => {
     const next = view.page === "sessions" ? view.selectedId : "";
     if (next === current) return;
-    rows.get(current)?.(false);
-    rows.get(next)?.(true);
+    rows.get(current)?.setSelected(false);
+    rows.get(next)?.setSelected(true);
     current = next;
   });
   return (id: string) => {
-    const [selected, setSelected] = createSignal(id === current);
-    rows.set(id, setSelected);
+    // During a project exit the same session may already be live in another group.
+    let row = rows.get(id);
+    if (!row) {
+      const [selected, setSelected] = createSignal(id === current);
+      row = { selected, setSelected, count: 0 };
+      rows.set(id, row);
+    }
+    row.count++;
     onCleanup(() => {
-      // A session can mount in its new project before its old row is disposed.
-      if (rows.get(id) === setSelected) rows.delete(id);
+      if (!--row.count) rows.delete(id);
     });
-    return selected;
+    return row.selected;
   };
 }
 
@@ -94,6 +101,13 @@ export function SessionList(props: SessionListProps) {
     ? sharedNames(props.projectId ? view.projectSessions : view.registry.sessions, row => row.title) : emptyNames,
     undefined, { equals: sameNames });
   const groupIds = createMemo(() => [...groups().keys()], undefined, { equals: sameOrder });
+  const mounted = searchMounts(() => props.viewport, groups, drafts);
+  // Paging and search replace a window of results, not the projects themselves.
+  const page = createMemo(() => !props.projectId && view.signedIn && !view.issueSidebar.active && !view.registry.filtered &&
+    Math.max(1, Math.ceil(view.registry.sessions.length / SESSION_PAGE_SIZE)));
+  const presence = createInventoryPresence(mounted, page, element => {
+    if (element.contains(document.activeElement)) document.getElementById("sessions-tab")?.focus({ preventScroll: true });
+  });
   const expanded = createMemo(() => new Set(view.expandedProjects));
   const [draggingId, setDraggingId] = createSignal<string | null>(null);
   const [draggingSessionId, setDraggingSessionId] = createSignal<string | null>(null);
@@ -157,9 +171,15 @@ export function SessionList(props: SessionListProps) {
       leading={<Icon name="compose" />} selected={selectedCreation(draft.id) && view.page === "sessions"}
       onClick={() => props.selectCreation(draft.id)} />
   }</For></Show>
-  <For each={groupIds()}>{id => {
-    const group = createMemo(() => groups().get(id)!, undefined, { equals: sameProject });
-    return <ProjectGroup group={group()} projectId={props.projectId} collapsed={!props.projectId && !view.registry.filtered && !expanded().has(id)} actions={props.actions} selectCreation={props.selectCreation}
+  <For each={presence.items()}>{id => {
+    if (typeof id !== "string") return <div class="project-group" aria-hidden="true" style={{
+      height: `calc(${id.rows} * var(--row-step) + ${id.gaps} * var(--row-gap))`,
+    }} />;
+    // A removed group's subscriptions can run before its keyed row is disposed.
+    const group = createMemo<ProjectGroupData, undefined>(previous => groups().get(id) ?? previous!, undefined, { equals: sameProject });
+    const present = createMemo(() => groups().has(id));
+    return <ProjectGroup group={group()} present={present()} mount={el => presence.mount(id, el)} projectId={props.projectId}
+      collapsed={!props.projectId && !view.registry.filtered && !expanded().has(id)} actions={props.actions} selectCreation={props.selectCreation}
       sharedProject={projectNames().has(group().label)} sharedSessions={sessionNames()} sharedMachine={machineNames().has(group().machine ?? "")}
       drafts={drafts().get(id)} dragging={draggingId() === id}
       draggingSession={draggingSession} selectionFor={selectionFor} selectedCreation={selectedCreation} selectedProject={selectedProject(id)}
@@ -168,7 +188,8 @@ export function SessionList(props: SessionListProps) {
       onMove={direction => move(id, direction)}
       onSessionPointerDown={(sessionId, starred, event) => beginSessionDrag(id, sessionId, starred, event)}
       onMoveSession={(sessionId, starred, direction, container) => moveSession(id, sessionId, starred, direction, container)} />;
-  }}</For></>;
+  }}</For>
+  </>;
 }
 
 function StarButton(props: { target: FavoriteTarget; label: string; actions: SessionActionsProps["actions"] }) {
@@ -183,6 +204,8 @@ function StarButton(props: { target: FavoriteTarget; label: string; actions: Ses
 
 type ProjectGroupData = ReturnType<typeof sidebarProjects> extends Map<string, infer Group> ? Group : never;
 interface ProjectGroupProps extends SessionListProps {
+  mount(element: HTMLElement): void;
+  present: boolean;
   drafts: ReturnType<typeof savedDrafts> | undefined;
   group: ProjectGroupData;
   sharedProject: boolean;
@@ -210,14 +233,14 @@ function ProjectGroup(props: ProjectGroupProps) {
   const machineLabel = () => <span class="card-machine" title={`${machine()} · ${props.group.machineId}`}>
     <span class={props.sharedMachine ? "card-machine-id" : "card-machine-name"}>{identity()}</span>
   </span>;
-  let sessions!: HTMLDivElement;
-  const toggle = (event: MouseEvent) => {
+  const disclosure = inventoryDisclosure(() => !collapsed(), () => !!view.registry.filtered);
+  const toggle = () => {
     if (props.shouldSuppressClick() || view.registry.filtered) return;
-    toggleInventorySection(sessions, event, () => setView("expandedProjects", collapsed()
-      ? [...view.expandedProjects, props.group.id].slice(-1000) : view.expandedProjects.filter(id => id !== props.group.id)));
+    setView("expandedProjects", collapsed()
+      ? [...view.expandedProjects, props.group.id].slice(-1000) : view.expandedProjects.filter(id => id !== props.group.id));
     document.dispatchEvent(new Event("abr:page-state"));
   };
-  return <section class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId}
+  return <section ref={props.mount} class="project-group" data-project={props.group.path} data-machine-id={props.group.machineId}
     data-project-key={props.group.id} data-dragging={props.dragging || undefined}>
     <Show when={!props.projectId}>
     <div class="project-heading inventory-row-shell" onPointerDown={event => { if (!rename()) props.onPointerDown(event); }}
@@ -245,7 +268,7 @@ function ProjectGroup(props: ProjectGroupProps) {
       </div>}</Show>
     </div>
     </Show>
-    <div ref={sessions} class="inventory-list project-sessions fold-body" inert={collapsed()}>
+    <div ref={disclosure} class="inventory-list project-sessions fold-body">
     <For each={props.drafts}>{draft =>
       <InventoryRow class="session-card" data-draft-id={draft.id} title="Draft" leading={<Icon name="compose" />}
         selected={props.selectedCreation(draft.id) && view.page === "sessions"} onClick={() => props.selectCreation(draft.id)} />
@@ -260,7 +283,7 @@ function ProjectGroup(props: ProjectGroupProps) {
       const action = createMemo(() => session.starred
         ? <StarButton target={{ kind: "session", sessionId: session.id }} label={`session ${session.title}`} actions={props.actions} />
         : undefined);
-      return <InventoryRow class="session-card" data-session-id={session.id} data-generation={session.generation}
+      return <InventoryRow class="session-card" data-session-id={props.present ? session.id : undefined} data-generation={session.generation}
         data-draft-state={session.draftState} selected={selected()}
         onClick={() => { if (!props.shouldSuppressClick()) props.actions.selectSession(session.id); }}
         onKeyDown={event => {

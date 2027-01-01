@@ -2,8 +2,8 @@ import { mountedRowRange, packRows, updateRowOffsets } from "./state.ts";
 import { cancelRowDisclosure } from "../../components/disclosure.ts";
 import type { Direction, PackedRow, RowInsets } from "./state.ts";
 import { applyRowGeometry, measureRows, measureViewport, pruneHeights, resizedBlocks, type RowMeasurement } from "./virtual-list-measurements.ts";
-import { gesturePrepend, readingLine, retainMountedRows, visibleReadingAnchor } from "./virtual-list-prepend.ts";
-import type { CachedItem, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
+import { gesturePrepend, readingLine, resolveReadingAnchor, retainMountedRows, visibleReadingAnchor } from "./virtual-list-prepend.ts";
+import type { CachedItem, ItemUpdate, ReadingAnchor, VirtualItem, VirtualListOptions } from "./virtual-list-types.ts";
 export type * from "./virtual-list-types.ts";
 
 const scrollIdleMs = 120;
@@ -77,7 +77,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
   private touchX: number | null = null;
   private touchY: number | null = null;
   private touchAxis: "horizontal" | "vertical" | null = null;
-  private pendingItems: { items: T[]; follow: boolean; anchor?: ReadingAnchor | null } | null = null;
+  private pendingItems: (ItemUpdate & { items: T[] }) | null = null;
   private readonly pendingMounts = new Map<string, T>();
   constructor({ viewport, empty, render, prepare, dispose = () => {}, estimate = () => 64, fixedRowHeight, inlineWidth, inlineInsets, rowGap, rowAfter, canAnchor = () => true, anchorElement, onScroll = () => {}, onScrollIntent = () => {}, onMount = () => {}, onItemActive, onLayout = () => {}, overscan = 5, maximum = 100, cacheLimit = maximum * 2, cacheCost = () => 1, preserveFocus = false, endPadding = 0, origin = "start", canResumeFollowing = () => true }: VirtualListOptions<T>) {
     if (!Number.isFinite(endPadding) || endPadding < 0) throw new TypeError("Invalid virtual list end padding");
@@ -321,10 +321,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.scrollIdleTimer = undefined;
     const update = this.pendingItems;
     this.pendingItems = null;
-    if (update) this.setItems(update.items, {
-      follow: update.follow && this.following,
-      anchor: update.anchor,
-    });
+    if (update) this.setItems(update.items, { ...update, follow: update.follow && this.following });
     else if (!force && this.canLayout()) this.onLayout();
   }
   private get contentHeight() { return (this.prefix.at(-1) ?? 0) + (this.items.length ? this.endPadding : 0); }
@@ -425,7 +422,7 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     if (this.viewport.dataset.totalRows !== String(layout.rows.length)) this.viewport.dataset.totalRows = String(layout.rows.length);
     return true;
   }
-  setItems(items: T[], options: { follow?: boolean; anchor?: ReadingAnchor | null } = {}) {
+  setItems(items: T[], options: ItemUpdate = {}) {
     if (options.anchor !== undefined && this.interacting) this.finishInteraction(true);
     const { follow = false } = options;
     const prepend = this.origin === "end" && !follow && options.anchor === undefined &&
@@ -433,11 +430,13 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.pendingItems = null;
     if (this.interacting) {
       const immediate = prepend && !this.following && this.pendingAnchor === undefined && gesturePrepend(this.items, items);
-      if (immediate !== items) this.pendingItems = { items, follow, anchor: options.anchor };
+      if (immediate !== items) this.pendingItems = { ...options, items };
       if (this.pendingItems && !this.touching && !this.scrollIdleTimer) this.scheduleScrollEnd();
       if (!immediate) return;
       items = immediate;
     }
+    // A gesture-only prepend retains the old tail, including its progress footer.
+    const afterCommit = this.pendingItems ? undefined : options.prepareCommit?.(follow);
     let { anchor = this.layoutAnchor() } = options;
     const oldIndex = !follow && anchor ? this.positions.get(anchor.key) : undefined;
     const oldSequence = oldIndex === undefined ? undefined : this.items[oldIndex].sequence;
@@ -453,16 +452,15 @@ export class VirtualList<T extends VirtualItem = VirtualItem> {
     this.pendingAnchor = anchor;
     if (!this.rebuild()) return;
     this.pendingAnchor = undefined;
-    if (!follow && options.anchor === undefined && this.origin === "end") {
+    // A changing progress footer can resize the old DOM before the new row is
+    // published. Don't replace its committed reading offset with that interim one.
+    if (!follow && options.anchor === undefined && this.origin === "end" &&
+        (prepend || !anchor || !this.positions.has(anchor.key) || !this.changedExtent)) {
       anchor = visibleReadingAnchor(this, prepend, anchor);
     }
-    if (anchor?.alignStart) anchor = { ...anchor, alignStart: false, offset: anchor.offset - this.startPadding };
-    if (anchor && oldSequence !== undefined && !this.positions.has(anchor.key)) {
-      // Prepending calls or folding a finished reply can replace the reading row with a disclosure.
-      const group = items.find(item => item.sequences?.includes(oldSequence));
-      if (group) anchor = { ...anchor, key: group.key };
-    }
+    anchor = resolveReadingAnchor(this, anchor, oldSequence);
     this.draw(this.offset(anchor, follow), 0, remeasure, anchor);
+    afterCommit?.();
     this.onLayout();
   }
   reconcileKeys(replacements: ReadonlyMap<string, T>) {

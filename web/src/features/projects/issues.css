@@ -214,6 +214,8 @@
 .issue-copy-id .ui-icon { width: 13px; height: 13px; }
 .issue-crumb-title:has(.issue-copy-id:focus-visible) { --copy-reveal: 100%; --copy-hit: auto; }
 @media (hover: hover) and (pointer: fine) {
+  /* Keep the center of short return links outside the 24px copy target. */
+  .issue-crumb-title .issue-session-crumb { min-width: 52px; }
   .issue-crumb-title:has(.issue-copy-id):hover { --copy-reveal: 100%; --copy-hit: auto; }
 }
 @media (hover: none), (pointer: coarse) {
@@ -222,10 +224,6 @@
 }
 .issue-header-host .quick-issue-status { --issue-action: 28px; }
 .project-header .issue-actions { margin-inline-start: auto; }
-.issue-crumb-summary { flex: 1 1 0; min-width: 0; width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-@container project (max-width: 720px) {
-  .issue-crumb-summary { display: none; }
-}
 @container project (max-width: 480px) {
   #project-issue-header > div:has(.issue-parent-crumb) { gap: 1px; }
 }
@@ -451,78 +449,17 @@
   z-index: 4;
   background: var(--panel);
 }
-.with-issue-agent:not(.agent-maximized) > .session-page {
-  /* The workspace already keeps the floating window above the safe area. */
-  --canvas-bottom: 0px;
-  --window-gap: clamp(8px, 1.5vw, 20px);
-  inset: auto var(--window-gap) var(--window-gap) auto;
-  width: var(--agent-width, clamp(380px, 33%, 464px));
-  height: var(--agent-height, clamp(360px, 62%, 620px));
-  max-width: calc(100% - 2 * var(--window-gap));
-  max-height: calc(100% - var(--panel-header-height) - 2 * var(--window-gap));
-  border-radius: var(--radius);
-  border: 1px solid var(--popup-edge);
-  box-shadow: var(--dialog-shadow);
-  & > .workspace { border-radius: inherit; }
-}
-.session-page > .session-window-left {
-  inset: 12px auto 8px -1px;
-  transform: translateX(-50%);
-}
-.session-page > .session-window-top {
-  inset: -1px 8px auto 12px;
-  width: auto;
-  height: var(--resize-hitbox);
-  transform: translateY(-50%);
-  cursor: row-resize;
-  &::after { transform: rotate(90deg); }
-}
-.session-window-corner {
-  position: absolute;
-  z-index: 25;
-  inset: -8px auto auto -8px;
-  width: 20px;
-  height: 20px;
-  touch-action: none;
-  cursor: nwse-resize;
-  &::before {
-    content: "";
-    position: absolute;
-    inset: 7px 1px 1px 7px;
-    border: solid transparent;
-    border-width: 3px 0 0 3px;
-    border-top-left-radius: var(--radius);
-  }
-  &:is(:hover, [data-resizing])::before { border-color: var(--muted); }
-}
-.pane-resizing .session-window-corner[data-resizing] { cursor: nwse-resize !important; }
-.with-issue-agent.agent-maximized > .project-page { visibility: hidden; }
-.agent-maximized .conversation-heading { container: agent-heading / inline-size; flex-wrap: wrap; height: auto; }
-.agent-maximized .conversation-identity .session-panel-title { min-width: 30px; }
-.agent-maximized .conversation-identity .session-panel-choice { order: 1; }
+.with-issue-agent > .project-page { visibility: hidden; }
+.with-issue-agent .conversation-heading { container: agent-heading / inline-size; gap: 2px; }
+.with-issue-agent .conversation-identity .session-panel-choice { order: 1; }
+.with-issue-agent .conversation-identity .conversation-status,
+.with-issue-agent .conversation-status .session-indicator { margin-inline: 0; }
 @container agent-heading (max-width: 560px) {
   .conversation-identity .issue-header-host > div { gap: 1px; }
-  :root[data-compact="true"] .agent-maximized .conversation-identity .session-panel-title { flex-shrink: 2; }
 }
-@container agent-heading (max-width: 420px) {
-  :root[data-compact="true"] .agent-maximized .conversation-identity {
-    display: contents;
-    & .session-project-trail { flex: 1 0 100%; }
-    & .conversation-trail > .icon-forward { display: none; }
-    & .session-panel-title { flex: 1; }
-    & .session-panel-choice { order: 0; }
-  }
-}
-.with-issue-agent .conversation-heading { gap: 2px; }
 @media (max-width: 820px) {
   .with-issue-agent .session-page .panel-header > .icon-button { --panel-header-action-size: 36px; flex-basis: 36px; }
   .with-issue-agent .conversation-heading { gap: 0; }
-  .with-issue-agent .conversation-status { margin-inline: 0; }
-  .with-issue-agent:not(.agent-maximized) .composer {
-    border-radius: 14px;
-    & .composer-controls { --action-icon-size: 14px; }
-    & .composer-model { font-size: var(--text-caption); }
-  }
 }
 .issue-detail .issue-link { width: 100%; }
 .issue-link > .muted { flex: none; }

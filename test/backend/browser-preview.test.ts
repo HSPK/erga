@@ -11,7 +11,7 @@ import WebSocket, { WebSocketServer } from "ws";
 import { startServer } from "../../dist/server.js";
 import { startDaemon } from "../../dist/daemon.js";
 import { PreviewSettings } from "../../dist/http/preview-settings.js";
-import { previewAddress } from "../../dist/protocol/browser-preview.js";
+import { previewAddress, previewTarget } from "../../dist/protocol/browser-preview.js";
 
 const port = (server: Server) => {
   const address = server.address();
@@ -33,10 +33,21 @@ const client = (url: string) =>
       req.end(body);
     });
 
-test("browser addresses are explicit loopback HTTP services", () => {
+test("browser addresses allow only loopback and literal private IPv4 HTTP services", () => {
   assert.equal(previewAddress("5173/app?q=1#here")?.href, "http://localhost:5173/app?q=1#here");
   assert.equal(previewAddress("http://[::1]:8000")?.port, "8000");
-  for (const value of ["localhost:0", "65536", "https://localhost", "localhost.test", "127.0.0.1@host", "0.0.0.0:8000"]) {
+  assert.equal(previewAddress("10.1.2.3:8928/app?q=1#top")?.href, "http://10.1.2.3:8928/app?q=1#top");
+  for (const host of ["10.1.2.3", "172.16.0.1", "172.31.255.254", "192.168.0.1"]) {
+    assert.equal(previewAddress(`http://${host}/`)?.hostname, host);
+    assert.ok(previewTarget.safeParse({ machineId: "machine", host, port: 80 }).success);
+  }
+  for (const host of ["172.15.1.1", "172.32.1.1", "192.169.1.1", "169.254.1.1", "10.0.0.256", "10.0.1",
+    "10.0.01.1", "10.0.0.1.", "0xa000001", "10.0.0.1.example.org", "10.0.0.1@localhost", "user@10.0.0.1"]) {
+    assert.equal(previewAddress(`http://${host}:80/`), undefined, host);
+    assert.equal(previewTarget.safeParse({ machineId: "machine", host, port: 80 }).success, false, host);
+  }
+  for (const value of ["localhost:0", "65536", "https://localhost", "localhost.test", "127.0.0.1@host", "0.0.0.0:8000",
+    "10.0.0.1:0", "10.0.0.1:65536", "https://10.0.0.1"]) {
     assert.equal(previewAddress(value), undefined);
   }
 });
@@ -116,6 +127,7 @@ test("isolated preview streams the owning daemon's HTTP and WebSocket service un
   const site = `https://${grant.host}`;
   assert.equal((await call(grant.host, "/api/sessions", auth)).status, 403);
   assert.equal((await call(app, "/api/browser", auth, JSON.stringify({ ...target, host: "example.test" }))).status, 400);
+  assert.equal((await call(app, "/api/browser", auth, JSON.stringify({ ...target, host: "10.1.2.3" }))).status, 200);
   const activate = () => call(grant.host, "/.erga/authorize", { origin: site }, grant.ticket);
   const opened = await activate();
   assert.equal(opened.status, 204);
@@ -216,6 +228,7 @@ test("password shares persist independently, protect interactive traffic and rev
   assert.equal((await call(app, route, {}, "{}")).status, 403);
   assert.equal((await manage({ operation: "create", target, password: "short" })).status, 400);
   assert.equal((await manage({ operation: "create", target: { ...target, host: "external.test" }, password })).status, 400);
+  assert.equal((await manage({ operation: "create", target: { ...target, host: "10.1.2.3" }, password })).status, 400);
   const result = await create();
   assert.equal(result.status, 200);
   assert.ok(!result.text.includes(password) && !result.text.includes("digest"));

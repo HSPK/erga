@@ -136,6 +136,7 @@ export function SelectControl(props: SelectControlProps & { activation?: "focus"
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
     <Select.Portal mount={popupMount(trigger)}><Select.Content ref={content} onCloseAutoFocus={releaseIfIdle}
+      inert={!open()} aria-hidden={!open() || undefined}
       class={`select-control-content ${props.contentClass ?? ""}`} data-kb-top-layer="" data-popup-owner={props.popupOwner}>
       <Select.Listbox ref={stabilizeMenuPointer} class="select-control-options" aria-label={props.label} />
     </Select.Content></Select.Portal>

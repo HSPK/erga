@@ -86,12 +86,12 @@ export class ErgaClient {
   async workspace(machineId: string, input: WorkspaceQuery): Promise<WorkspaceReply> {
     const query = workspaceQuerySchema.parse(input);
     const path = `/api/machines/${encodeURIComponent(machineSchema.shape.id.parse(machineId))}/workspace`;
-    const mutation = query.operation === "agent-settings" && !!query.change ||
+    const mutation = query.operation === "agent-settings" && !!query.change || query.operation === "agent-login" && query.action !== "status" ||
       ["session-open", "session-fork", "session-resume", "session-launch-settings", "terminal-open", "terminal-close", "search-cancel"].includes(query.operation);
     const reply = mutation ? await this.mutate(path, workspaceReplySchema, query, 120000) :
       await this.request(path, workspaceReplySchema, query, 120000);
-    if (reply.operation !== query.operation || query.operation === "agent-settings" &&
-        (reply.operation !== "agent-settings" || reply.agent !== query.agent) || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {
+    if (reply.operation !== query.operation || "agent" in query &&
+        (!("agent" in reply) || reply.agent !== query.agent) || ("id" in query && (!("id" in reply) || reply.id !== query.id))) {
       throw new Error("Workspace response does not match the request; outcome unconfirmed. No automatic retry.");
     }
     if ("session" in query && "session" in reply && query.session !== reply.session) throw new Error("Herdr response target mismatch");

@@ -1,8 +1,61 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer, get } from "node:http";
+import { connect } from "node:net";
 import { Command, CommanderError } from "commander";
 import { manageService, owningService, serviceStatus } from "../../dist/cli/services.js";
 import { registerServiceCommands, type ServiceOptions } from "../../dist/cli/service-cli.js";
+import { createHttpService } from "../../dist/http/http.js";
+import { closeServer, listen } from "../../dist/shared/service.js";
+import { BridgeStore } from "../../dist/storage/store.js";
+
+test("a browser preconnect cannot keep polling the old server during an update", { timeout: 3000 }, async t => {
+  const store = new BridgeStore(":memory:");
+  const token = "a".repeat(64);
+  const server = createHttpService({ name: "erga-server", store, token, web: true, submit: async () => assert.fail() });
+  await listen(server, "127.0.0.1", 0);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const connected = once(server, "connection");
+  const socket = connect(address.port, "127.0.0.1");
+  t.after(() => { socket.destroy(); server.close(); store.close(); });
+  await connected;
+  const closing = closeServer(server);
+  let reply = "";
+  socket.setEncoding("utf8").on("data", chunk => { reply += chunk; });
+  const closed = once(socket, "close");
+  socket.write(`GET /api/updates HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${token}\r\n\r\n`);
+  await Promise.all([closing, closed]);
+  if (reply) {
+    assert.match(reply, /^HTTP\/1\.1 503 /);
+    assert.match(reply, /connection: close/i);
+  }
+});
+
+test("shutdown drains an in-flight response but bounds unused browser connections", { timeout: 3000 }, async t => {
+  const server = createServer();
+  await listen(server, "127.0.0.1", 0);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const connected = once(server, "connection");
+  const unused = connect(address.port, "127.0.0.1");
+  t.after(() => { unused.destroy(); server.closeAllConnections(); server.close(); });
+  await connected;
+  const request = once(server, "request");
+  const client = get(`http://127.0.0.1:${address.port}/`, { agent: false });
+  const received = once(client, "response");
+  const [, response] = await request;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const closing = closeServer(server);
+  response.end("complete");
+  const [result] = await received;
+  let body = "";
+  for await (const chunk of result) body += chunk;
+  assert.equal(body, "complete");
+  t.mock.timers.tick(10_000);
+  await closing;
+});
 
 test("updates resolve only the persistent user service whose MainPID owns the running process", async () => {
   const show = (name: string, transient = "no") => async (args: string[]) => {

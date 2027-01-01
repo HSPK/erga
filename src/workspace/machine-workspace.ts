@@ -1,22 +1,19 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { arch, homedir, hostname, platform, uptime, userInfo } from "node:os";
+import { arch, hostname, platform, uptime, userInfo } from "node:os";
 import { HttpError } from "../shared/service.js";
 import { workspaceQuerySchema, type WorkspaceQuery, type WorkspaceReply } from "../protocol/machine-workspace-protocol.js";
 import { MachineFiles } from "./machine-files.js";
 import { MachineFileSearch } from "./machine-file-search.js";
+import { AgentLogins } from "./agent-login.js";
 import { MachineTerminal, type OutputChannel } from "./machine-terminal.js";
 import type { TerminalControl, TerminalSink } from "../protocol/machine-terminal-protocol.js";
 import type { SessionLauncher } from "../sessions/session-launcher.js";
 import { gitDiff, gitLines, gitStatus } from "./machine-git.js";
 
 const TERMINAL_LIMIT = 8;
-const loginCommands = {
-  codex: ["login", "--device-auth"],
-  claude: ["auth", "login"],
-  copilot: ["login", "--device-code"],
-};
 export class MachineWorkspace {
+  private readonly logins = new AgentLogins();
   private readonly terminals = new Map<string, MachineTerminal>();
   private readonly streams = new Map<string, OutputChannel>();
   private readonly opened = new Set<string>();
@@ -29,6 +26,7 @@ export class MachineWorkspace {
   private closed = false;
   private updating = false;
   guardUpdate() {
+    if (this.logins.active) throw new Error("Finish or cancel agent sign-in before updating.");
     if (this.opening.size || [...this.terminals.values()].some(terminal => !terminal.exited)) {
       throw new Error("Close active workspace terminals before updating.");
     }
@@ -89,6 +87,11 @@ export class MachineWorkspace {
   }
   private async execute(query: WorkspaceQuery): Promise<WorkspaceReply> {
     const operation = query.operation;
+    if (operation === "agent-login") {
+      if (!this.launcher) throw new HttpError(409, "Agent sign-in unavailable on this machine.");
+      if (this.updating && query.action === "start") throw new HttpError(409, "Daemon update in progress.");
+      return this.logins.run(query);
+    }
     if (operation === "agent-settings") {
       if (!this.launcher) throw new HttpError(409, "Agent settings unavailable on this machine.");
       if (query.agent !== "copilot") {
@@ -173,11 +176,10 @@ export class MachineWorkspace {
       return { operation, id: query.id };
     }
     if (this.backgroundIds.has(query.id)) throw new HttpError(409, "This ID belongs to a background session, not a terminal.");
-    if (query.loginAgent && (!this.launcher || query.cwd)) throw new HttpError(400, "Invalid agent login request");
-    const signature = JSON.stringify([operation, query.cwd ?? this.root, query.loginAgent]);
+    const signature = JSON.stringify([operation, query.cwd ?? this.root]);
     const existing = this.terminals.get(query.id);
     if (existing) {
-      if (existing.signature !== signature && (existing.login || query.loginAgent || query.cwd !== existing.cwd)) {
+      if (existing.signature !== signature && query.cwd !== existing.cwd) {
         throw new HttpError(409, "Terminal ID already belongs to another request");
       }
       return { operation, id: query.id, cwd: existing.cwd };
@@ -187,24 +189,24 @@ export class MachineWorkspace {
     if (this.updating) throw new HttpError(409, "Daemon update in progress.");
     this.opening.add(query.id);
     try {
-      const cwd = query.loginAgent ? homedir() : await this.files.resolveWorkspace(query.cwd);
+      const cwd = await this.files.resolveWorkspace(query.cwd);
       if (!(await stat(cwd)).isDirectory()) throw new HttpError(400, "Terminal working directory must be a directory");
       const pty = await import("node-pty");
       if (this.closed || this.opened.has(query.id)) throw new HttpError(409, "Terminal was closed while opening");
       const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined &&
-        !/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|AUTHORIZATION)/i.test(key) &&
-        !(query.loginAgent && /API_KEY/i.test(key)))) as Record<string, string>;
+        !/(TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|AUTHORIZATION)/i.test(key))) as Record<string, string>;
       this.opened.add(query.id);
-      const child = pty.spawn(query.loginAgent ?? this.shell, query.loginAgent ? loginCommands[query.loginAgent] : ["-i"], {
+      const child = pty.spawn(this.shell, ["-i"], {
         name: "xterm-256color", cols: query.cols, rows: query.rows, cwd,
         env: { ...env, TERM: "xterm-256color", HISTFILE: "/dev/null" } });
-      try { this.terminals.set(query.id, new MachineTerminal(child, cwd, signature, !!query.loginAgent)); }
+      try { this.terminals.set(query.id, new MachineTerminal(child, cwd, signature)); }
       catch (error) { child.kill(); throw error; }
       return { operation, id: query.id, cwd };
     } finally { this.opening.delete(query.id); }
   }
   close() {
     this.closed = true; clearInterval(this.sweep);
+    this.logins.close();
     this.launcher?.close();
     this.search.close(); this.files.close(); this.disconnectTerminals();
     for (const id of this.terminals.keys()) this.closeTerminal(id);

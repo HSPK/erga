@@ -65,6 +65,7 @@ async function withPreview(width, request, baseURL, info, run) {
   await unlink(key);
   const entry = await listen(tls);
   const website = createServer((req, res) => {
+    if (req.url === "/host") return res.end(req.headers.host);
     if (req.url === "/data") return res.end("Loaded");
     if (req.url === "/login" && req.method === "POST") {
       res.writeHead(303, { location: "/account", "set-cookie": [
@@ -183,6 +184,41 @@ for (const width of [1440, 390]) test(`password shares work in a separate browse
     await expect(dialog.getByText("No shared previews")).toBeVisible();
     await guest.goto(link);
     await expect(guest.locator("body")).toContainText("no longer available");
+  });
+});
+
+for (const width of [1440, 390]) test(`private IPv4 previews stay on the selected machine at ${width}px`, async ({ request, baseURL }, info) => {
+  await withPreview(width, request, baseURL, info, async ({ page, port, hit, control }) => {
+    const href = `http://192.168.1.20:${port}/app?q=1#top`;
+    await control("events", { id: PAYMENTS, type: "assistant.message", prefix: `[Intranet](${href})`, count: 1 });
+    await page.goto("https://console.example.com/");
+    await page.locator("#token").fill(TEST_TOKEN);
+    await hit(page.locator("#connect"));
+    await expandSessionProjects(page);
+    await hit(page.locator(`.session-card[data-session-id="${PAYMENTS}"]`));
+    await hit(page.getByRole("link", { name: "Intranet", exact: true }));
+    const address = page.getByRole("textbox", { name: "Local address" });
+    const site = page.frameLocator(".browser-page:visible iframe").frameLocator("iframe");
+    await expect(address).toHaveValue(href);
+    await expect(site.locator("h1")).toHaveText("/app?q=1");
+    await hit(page.getByRole("button", { name: "Panel actions", exact: true }));
+    await expect(page.getByRole("menuitem", { name: "New browser tab" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Share preview" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await address.fill(`192.168.1.20:${port}/next`);
+    await address.press("Enter");
+    await expect(site.locator("h1")).toHaveText("/next");
+    await expect(address).toHaveValue(`http://192.168.1.20:${port}/next`);
+    await page.screenshot({ path: info.outputPath("private-network.png"), fullPage: true });
+    await openMachine(page, MACHINE);
+    await hit(page.getByRole("button", { name: "New tab", exact: true }));
+    await hit(page.getByRole("menuitem", { name: "Browser", exact: true }));
+    await hit(address);
+    await expect(address).toBeFocused();
+    await address.fill(`http://192.168.1.20:${port}/host`);
+    await address.press("Enter");
+    await expect(site.locator("body")).toHaveText(`192.168.1.20:${port}`);
+    await expect(page.getByRole("button", { name: "Share preview" })).toHaveCount(0);
   });
 });
 
@@ -439,18 +475,19 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
       await expect(input).toHaveValue("");
       const header = page.getByRole("group", { name: "Session panel header" });
       await expect(header.locator(".session-tools-actions button:visible")).toHaveCount(2);
-      await expect(header.getByLabel("Close agent", { exact: true })).toBeVisible();
+      await expect(header.getByLabel("Close session tools", { exact: true })).toBeVisible();
+      await expect(header.getByLabel("Close agent", { exact: true })).toHaveCount(0);
       await expect(page.locator(".browser-page:visible form button:visible")).toHaveCount(0);
       if (id === 1) {
         await page.screenshot({ path: info.outputPath("empty-issue-browser.png"), fullPage: true });
         await checkAddressFocus(input, hit, width === 390);
         await hit(header.getByRole("button", { name: "Panel actions" }));
         await expect(page.getByRole("menuitem", { name: "New browser tab" })).toHaveCount(0);
-        await expect(page.getByRole("menuitem", { name: "Restore session window" })).toBeVisible();
-        await expect(page.getByRole("menuitem", { name: "Close session tools" })).toBeVisible();
+        await expect(page.getByRole("menuitem", { name: "Restore session window" })).toHaveCount(0);
+        await expect(page.getByRole("menuitem", { name: width === 390 ? "Expand browser" : "Move panel left" })).toBeVisible();
         await page.screenshot({ path: info.outputPath("issue-panel-actions.png"), fullPage: true });
         await page.keyboard.press("Escape");
-        await expect(header.getByLabel("Close agent")).toBeVisible();
+        await expect(header.getByLabel("Close session tools")).toBeVisible();
       }
       await input.fill(`${port}/issue-${id}`);
       await input.press("Enter");
@@ -459,7 +496,6 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
     };
     await issue(1);
     await hit(page.getByRole("button", { name: "Open session Payments API" }));
-    await hit(page.getByLabel("Maximize session window"));
     await open(1);
     await issue(2);
     await open(2);
@@ -476,12 +512,15 @@ for (const width of [1440, 390]) test(`issue browsers keep separate live pages a
     await expect(site.locator("h1")).toHaveText("/issue-1");
     await issue(3);
     await expect(site.locator("h1")).toHaveText("/issue-3");
-    await panelAction(page, "Restore session window", hit);
-    await site.getByLabel("Page input").fill("Floating page");
+    await site.getByLabel("Page input").fill("Retained page");
+    await hit(page.locator(".issue-session-crumb"));
     await hit(page.locator("#project-issue-dialog-title button"));
     await expect(page.locator("#sessions-page")).toBeHidden();
     await hit(page.getByRole("button", { name: "Open issue Preview 3", exact: true }));
-    await expect(site.getByLabel("Page input")).toHaveValue("Floating page");
+    await hit(page.locator(".issue-session-pill"));
+    await hit(page.getByRole("button", { name: "Choose session panel", exact: true }));
+    await hit(page.getByRole("menuitem", { name: "Browser", exact: true }));
+    await expect(site.getByLabel("Page input")).toHaveValue("Retained page");
     await openSidebar(page);
     await hit(page.locator("#workspace-menu-toggle"));
     await hit(page.locator("#disconnect"));

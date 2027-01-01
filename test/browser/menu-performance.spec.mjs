@@ -56,7 +56,7 @@ for (const kind of ["desktop-session", "touch-session", "touch-message"]) test.d
     const remaining = await page.evaluate(async () => {
       document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await new Promise(resolve => requestAnimationFrame(resolve));
-      return document.querySelectorAll(".context-menu").length;
+      return document.querySelectorAll('.context-menu[role="menu"]').length;
     });
     expect(remaining).toBe(0);
     await expect(page.locator("#events")).toContainText("Retry strategy");

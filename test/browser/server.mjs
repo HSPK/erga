@@ -18,6 +18,7 @@ import { UserNavigationCollector } from "../../dist/history/user-navigation.js";
 import { messageText } from "../../extensions/copilot/message-content.mjs";
 import { MachineWorkspace } from "../../dist/workspace/machine-workspace.js";
 import { BrowserPreviewChannels } from "../../dist/workspace/browser-preview.js";
+import { loopbackHost } from "../../dist/protocol/browser-preview.js";
 import { HttpError } from "../../dist/shared/service.js";
 import { TeamsError } from "../../dist/teams/teams-client.js";
 import { NativeImageBytes } from "../../dist/history/native-image-bytes.js";
@@ -261,9 +262,12 @@ const serviceOptions = { host: "127.0.0.1", port: Number(new URL(fixtureOrigin).
       agentSettings.set(key, saved);
       return saved;
     }
-    if (query.operation === "terminal-open" && query.loginAgent) {
-      const { loginAgent, ...terminal } = query;
-      return workspace.run(terminal);
+    if (query.operation === "agent-login") {
+      const { operation, agent, action } = query;
+      const state = action === "cancel" ? { phase: "cancelled" } : action === "submit" ? { phase: "complete" }
+        : agent === "claude" ? { phase: "browser", url: "https://claude.com/cai/oauth/authorize?response_type=code&state=fixture-state&code_challenge=fixture&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback" }
+        : { phase: "device", code: "ABCD-1234", url: agent === "copilot" ? "https://github.com/login/device" : "https://auth.openai.com/codex/device" };
+      return { operation, agent, id: query.id, state };
     }
     if (query.operation === "session-capabilities") return { operation: query.operation, available: true, background: true, fork: true, resume: true, herdrTargets: true, herdrSessionSelection: true, launchNames: true, root: workspace.root,
       settings: launchSettings.get(id) ?? { revision: 0, tmux: { mode: "isolated" }, defaultLauncher: "tmux",
@@ -370,7 +374,8 @@ async function connectMachine(machineId, hostname, inventory = []) {
   await once(socket, "open");
   const registered = once(socket, "message");
   socket.send(JSON.stringify({ type: "snapshot", machineId, hostname, sessions: inventory,
-    workspace: true, workspaceVersion: 2, terminalStream: true, browserPreview: true, fileTools: true, gitDiff: true, fileRevisions: true }));
+    workspace: true, workspaceVersion: 2, terminalStream: true, browserPreview: true, lanPreview: true,
+    fileTools: true, gitDiff: true, fileRevisions: true }));
   socket.send(JSON.stringify({ type: "heartbeat" }));
   const message = JSON.parse((await registered)[0].toString());
   if (message.type !== "heartbeat") {
@@ -383,7 +388,10 @@ async function connectMachine(machineId, hostname, inventory = []) {
   socket.on("close", () => machineWorkspaces.get(machineId)?.disconnectTerminals());
   socket.on("message", (raw) => {
     const frame = JSON.parse(raw.toString());
-    if (frame.type === "browser-preview") return previews.open(frame);
+    if (frame.type === "browser-preview") {
+      // Keep the fixture's private network entirely on loopback.
+      return previews.open(loopbackHost.safeParse(frame.host).success ? frame : { ...frame, host: "127.0.0.1" });
+    }
     if (frame.type === "machine-terminal-control") {
       machineWorkspaces.get(machineId)?.handleTerminal(frame.channelId, frame.command, event => {
         if (socket.readyState !== WebSocket.OPEN) return false;

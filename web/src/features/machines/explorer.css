@@ -36,6 +36,9 @@
 .file-tree-chevron[data-open="true"] .ui-icon { transform: none; }
 .file-tree-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tree-loading { flex: 0 0 10px; width: 10px; height: 10px; border: 1px solid var(--line); border-top-color: var(--muted); border-radius: 50%; animation: running-orbit .9s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .file-tree-loading { animation: none; }
+}
 .file-tree-warning { color: var(--muted); }
 .context-menu.file-actions-menu { --menu-text: var(--text-caption); --menu-row-height: 26px; min-width: min(140px, calc(100vw - 16px)); padding: 3px; }
 .file-actions-menu .context-item { gap: 6px; padding: 2px 6px; }

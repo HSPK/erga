@@ -69,6 +69,23 @@ for (const width of [1440, 390]) test(`Messages shows cached thumbnails beside s
   await expect(page.locator("#user-index-panel")).toBeHidden();
 });
 
+test("folding a long user caption keeps its image and adjacent text visible", async ({ page, request }) => {
+  await setup(page, request);
+  const caption = Array.from({ length: 12 }, (_, i) => `Caption line ${i}`).join("\n");
+  await control(request, "events", { type: "user.message", data: {
+    content: `${caption}${imageToken("sample")}After the picture`, messageId: "long-caption",
+    attachments: [{ type: "blob", displayName: "sample", mimeType: "image/png", data: (await png(page)).toString("base64") }],
+  } });
+  const message = page.locator("#events .event.user").filter({ hasText: "After the picture" });
+  const image = message.locator(".message-picture img");
+  await expect(image).toBeVisible();
+  const src = await image.getAttribute("src");
+  await message.getByRole("button", { name: "Show more" }).click();
+  await expect(message.getByRole("button", { name: "Show less" })).toBeVisible();
+  await expect(image).toHaveAttribute("src", src);
+  await expect(message.locator(".event-content")).toHaveText([caption, "After the picture"]);
+});
+
 test("message images fit the reading column without enlarging small images or their links", async ({ page, request }, info) => {
   await setup(page, request);
   const attachments = await Promise.all([[960, 320], [400, 800], [100, 60]].map(async ([width, height]) => ({

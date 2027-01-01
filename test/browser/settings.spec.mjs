@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { spawnSync } from "node:child_process";
 import manifest from "../../package.json" with { type: "json" };
 import { expandSessionProjects } from "./fixtures.mjs";
-import { CONTROL_URL, TEST_TOKEN, PAYMENTS, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
+import { CONTROL_URL, TEST_TOKEN, PAYMENTS, MACHINE, OTHER_MACHINE_HOSTNAME } from "./fixtures.mjs";
 
 async function control(request, action, data = {}) {
   const response = await request.post(`${CONTROL_URL}/${action}`, { headers: { authorization: `Bearer ${TEST_TOKEN}` }, data });
@@ -58,7 +58,62 @@ test("desktop Settings keeps the resized sidebar and switches layout without reb
 
 for (const width of [1440, 360]) test.describe(`Agent settings at ${width}px`, () => {
   test.use({ viewport: { width, height: 820 }, hasTouch: width === 360 });
-  test("isolates credentials, models and the login terminal by machine and agent", async ({ page }, info) => {
+  test("keeps the load error and Reload together and retries the same agent", async ({ page }, info) => {
+    const activate = locator => width === 360 ? locator.tap() : locator.click();
+    await login(page);
+    if (width === 360) await activate(page.locator("#conversation-nav-toggle"));
+    await activate(page.locator("#workspace-menu-toggle"));
+    const panel = page.locator("#settings-page");
+    const machine = panel.locator("#settings-launch-machine");
+    const selected = await machine.innerText();
+    const pending = Promise.withResolvers();
+    const requests = [];
+    await page.route("**/machines/*/workspace", async route => {
+      const request = route.request(), query = request.postDataJSON();
+      if (query?.operation !== "agent-settings") return route.continue();
+      requests.push({ path: new URL(request.url()).pathname, agent: query.agent });
+      if (requests.length === 1) {
+        await pending.promise;
+        return route.fulfill({ status: 500, json: {} });
+      }
+      return route.continue();
+    });
+    await activate(panel.getByRole("button", { name: "Claude Code", exact: true }));
+    await expect(panel.getByRole("status", { name: "Checking accounts" })).toBeVisible();
+    await expect(panel.getByText("Checking accounts…")).toHaveCount(0);
+    const placeholder = await panel.locator(".agent-field-placeholder").last().boundingBox();
+    await page.screenshot({ path: info.outputPath("agent-loading.png"), fullPage: true, animations: "disabled" });
+    pending.resolve();
+    const alert = panel.getByRole("alert"), reload = panel.getByRole("button", { name: "Reload", exact: true });
+    await expect(alert).toContainText("The server could not complete the request");
+    const text = await alert.boundingBox(), button = await reload.boundingBox();
+    const card = await panel.locator(".settings-rows:visible").boundingBox();
+    expect(card.y + card.height - button.y - button.height).toBeGreaterThanOrEqual(8);
+    if (width === 360) {
+      expect(button.y - text.y - text.height).toBeGreaterThanOrEqual(6);
+      expect(button.x).toBeCloseTo(text.x, 0);
+    } else {
+      expect(button.x).toBeGreaterThan(text.x + text.width);
+      expect(button.y + button.height / 2).toBeCloseTo(text.y + text.height / 2, 0);
+    }
+    await page.screenshot({ path: info.outputPath("agent-error.png"), fullPage: true, animations: "disabled" });
+    await activate(reload);
+    await expect(panel.getByRole("button", { name: "Switch account" })).toBeVisible();
+    await expect(alert).toBeHidden();
+    await expect(machine).toHaveText(selected);
+    expect(requests).toEqual(Array(2).fill({ path: `/api/machines/${MACHINE}/workspace`, agent: "claude" }));
+    const fields = await Promise.all([machine, panel.locator("#agent-access"), panel.locator("#agent-model")].map(field => field.boundingBox()));
+    expect(placeholder.x).toBeCloseTo(fields[2].x, 0);
+    expect(placeholder.width).toBeCloseTo(fields[2].width, 0);
+    for (const field of fields.slice(1)) {
+      expect(field.x).toBeCloseTo(fields[0].x, 0);
+      expect(field.width).toBeCloseTo(fields[0].width, 0);
+      expect(field.height).toBeCloseTo(fields[0].height, 0);
+    }
+    await page.screenshot({ path: info.outputPath("agent-recovered.png"), fullPage: true, animations: "disabled" });
+  });
+
+  test("isolates credentials, models and inline sign-in by machine and agent", async ({ page }, info) => {
     const activate = locator => width === 360 ? locator.tap() : locator.click();
     await login(page);
     if (width === 360) await activate(page.locator("#conversation-nav-toggle"));
@@ -79,14 +134,25 @@ for (const width of [1440, 360]) test.describe(`Agent settings at ${width}px`, (
     await search.press("Enter");
     await expect(nav.getByRole("button", { name: "Codex" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("dialog")).toHaveCount(width === 1440 ? 1 : 0);
-    const opened = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.loginAgent === "codex");
+    const before = await model.boundingBox();
+    const opened = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.action === "start");
     await activate(panel.getByRole("button", { name: "Sign in" }));
-    const id = (await opened).postDataJSON().id;
-    await expect(panel.locator(".machine-terminal")).toHaveAttribute("data-terminal-ready", "true");
+    const start = (await opened).postDataJSON();
+    expect(start).toMatchObject({ operation: "agent-login", agent: "codex" });
+    const authorization = page.getByRole("dialog", { name: "OpenAI sign-in" });
+    await expect(authorization.getByRole("link", { name: "Open OpenAI" })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
+    await expect(authorization.getByRole("button", { name: "Copy sign-in code" })).toHaveText("ABCD-1234");
+    await expect(authorization).toBeInViewport({ ratio: 1 });
+    expect(await model.boundingBox()).toEqual(before);
+    await expect(panel.locator(".machine-terminal")).toHaveCount(0);
+    await expect(model).toBeVisible();
     await page.screenshot({ path: info.outputPath("agent-login.png"), fullPage: true });
-    const closed = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.operation === "terminal-close");
-    await activate(panel.getByRole("button", { name: "Back to settings" }));
-    expect((await closed).postDataJSON().id).toBe(id);
+    const closed = page.waitForRequest(req => req.url().endsWith("/workspace") && req.postDataJSON()?.action === "cancel");
+    if (width === 360) await activate(authorization.getByRole("button", { name: "Cancel sign-in" }));
+    else await page.keyboard.press("Escape");
+    expect((await closed).postDataJSON()).toEqual({ ...start, action: "cancel" });
+    await expect(authorization).toBeHidden();
+    expect(await model.boundingBox()).toEqual(before);
     await activate(panel.locator("#agent-access"));
     await activate(page.getByRole("option", { name: "Custom API" }));
     await panel.locator("#agent-url").fill("https://example.org/v1");
@@ -135,10 +201,16 @@ for (const width of [1440, 360]) test.describe(`Agent settings at ${width}px`, (
     await model.fill("sonnet");
     await activate(save);
     await configure("GitHub Copilot");
-    await expect(model).toHaveValue("");
-    await model.fill("discard");
-    await activate(panel.getByRole("button", { name: "Cancel" }));
-    await expect(model).toHaveValue("");
+    const launchModel = panel.locator("#settings-launch-model");
+    await expect(launchModel).toHaveText("Copilot default");
+    await activate(launchModel);
+    const picker = page.getByRole("dialog", { name: "Default model selection" });
+    await expect(picker).toBeFocused();
+    await page.screenshot({ path: info.outputPath("agent-model-picker.png"), fullPage: true, animations: "disabled" });
+    await activate(picker.getByRole("button", { name: "Auto", exact: true }));
+    await activate(picker.getByRole("button", { name: "Use model" }));
+    await expect(launchModel).toHaveText("Auto");
+    await expect(save).toHaveCount(0);
     await activate(page.locator("#settings-launch-machine"));
     await activate(page.getByRole("option", { name: OTHER_MACHINE_HOSTNAME }));
     await configure("Codex");
@@ -339,12 +411,11 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   const sessions = page.getByRole("region", { name: "Sessions", exact: true });
   const machine = sessions.locator("#settings-launch-machine");
   const launcher = sessions.locator("#settings-launcher");
-  const model = sessions.locator("#settings-launch-model");
-  await expect(model).toBeEnabled();
+  const model = page.locator("#settings-launch-model");
+  await expect(model).toHaveCount(0);
   const pairs = [
     [sessions.locator('label[for="settings-launch-machine"]'), machine],
     [sessions.getByText("Default launcher", { exact: true }), launcher],
-    [sessions.locator('label[for="settings-launch-model"]'), model],
     [page.locator('label[for="search-time-zone"]'), page.locator("#search-time-zone")],
   ];
   const rightEdge = await machine.boundingBox();
@@ -375,6 +446,10 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   expect((await page.locator(".form-select-menu").boundingBox()).width).toBeCloseTo((await launcher.boundingBox()).width, 0);
   await page.keyboard.press("Escape");
   await expect(launcher).toBeFocused();
+  const nav = page.locator(".settings-navigation");
+  await nav.getByRole("button", { name: "GitHub Copilot" }).click();
+  await expect(model).toBeEnabled();
+  await expect(page.locator('label[for="settings-launch-model"]')).toHaveText("Copilot launch model");
   await model.press("Enter");
   const picker = page.getByRole("dialog", { name: "Default model selection" });
   await expect(picker.getByRole("button", { name: "Copilot default", exact: true })).toBeVisible();
@@ -382,6 +457,7 @@ for (const width of [1440, 390, 320]) test(`settings is an independent panel and
   if (width <= 390) await page.screenshot({ path: info.outputPath("settings-model-picker.png"), animations: "disabled", fullPage: true });
   await page.keyboard.press("Escape");
   await expect(model).toBeFocused();
+  await nav.getByRole("button", { name: "General" }).click();
   if (width === 1440) {
     await page.screenshot({ path: info.outputPath("settings-panel-light.png"), animations: "disabled", fullPage: true });
   }

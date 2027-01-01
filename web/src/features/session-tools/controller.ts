@@ -37,6 +37,7 @@ export function inspectionForPanel(panel: SessionPanelKind): InspectionKind | ""
 }
 export const [sessionToolsView, setTools] = createStore({
   binding: "", machineId: "", root: "", available: [] as InspectionKind[], online: false, width: 300, maxWidth: 720, singlePanel: false,
+  adapter: null as Session["adapter"] | null,
   stacked: false, height: 320, minHeight: 160, maxHeight: 640,
   browserLink: null as { binding: string; href: string } | null,
   browserExpanded: false,
@@ -64,14 +65,14 @@ export class SessionToolsController {
   declare private request: Request;
   declare private layout: WorkspaceLayout;
   declare private disconnect: (message: string) => void;
-  declare private notify: (message: string) => void;
+  declare private refreshInventory: () => void;
   readonly subagentHistory: SubagentHistoryController;
   private onSubagentEvents?: (entries: readonly TimelineEntry[]) => void;
   private onSubagentHistoryChanged?: () => void;
   constructor(request: Request, layout: WorkspaceLayout,
-    disconnect: (message: string) => void, notify: (message: string) => void) {
+    disconnect: (message: string) => void, refreshInventory: () => void) {
     this.request = request; this.layout = layout;
-    this.disconnect = disconnect; this.notify = notify;
+    this.disconnect = disconnect; this.refreshInventory = refreshInventory;
     this.subagentHistory = new SubagentHistoryController({
       request,
       disconnect,
@@ -146,7 +147,7 @@ export class SessionToolsController {
     const online = Boolean(session?.connected && ready), shellDetails = Boolean(session?.capabilities.shellDetails);
     if (binding !== current.binding || machineId !== current.machineId || root !== current.root ||
       online !== current.online || shellDetails !== current.shellDetails) {
-      setTools({ binding, machineId, root, online, shellDetails });
+      setTools({ binding, machineId, root, online, shellDetails, adapter: session?.adapter ?? null });
     }
     const available = session?.capabilities.inspection ?? [];
     if (available.length !== current.available.length || available.some((kind, i) => kind !== current.available[i])) {
@@ -279,6 +280,10 @@ export class SessionToolsController {
   }
   refresh(kind?: InspectionKind) {
     const target = kind ?? inspectionForPanel(view.sessionPanel);
+    if (target === "quota" && this.canInspect() && this.session?.adapter === "extension" && !sessionToolsView.available.includes(target)) {
+      this.refreshInventory();
+      return;
+    }
     if (target && this.wanted().includes(target) && !this.pending.has(target)) void this.read(target, { announce: target !== "models", manual: true });
   }
   async readShellDetail(shell: ShellTarget, signal: AbortSignal) {
@@ -391,6 +396,6 @@ export class SessionToolsController {
     this.pending.clear(); this.nextRead.clear(); this.failures.clear();
     this.session = null; this.ready = false;
     this.subagentHistory.clear();
-    setTools({ binding: "", machineId: "", root: "", available: [], online: false, selectedAgent: null, models: [], slots: slots() });
+    setTools({ binding: "", machineId: "", root: "", adapter: null, available: [], online: false, selectedAgent: null, models: [], slots: slots() });
   }
 }

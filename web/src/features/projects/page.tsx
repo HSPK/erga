@@ -1,5 +1,5 @@
 import { Tabs } from "@kobalte/core/tabs";
-import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { unwrap } from "solid-js/store";
 import { Portal } from "solid-js/web";
 import { projectKey } from "../../../../src/protocol/favorites.ts";
@@ -7,6 +7,7 @@ import { emptyProjectPlan, projectSchema, type Project, type ProjectDocument, ty
 import type { ApplicationActions } from "../../app/contracts.ts";
 import { setView, view } from "../../app/state.ts";
 import { Button, Icon, LoadingPlaceholder } from "../../components/index.ts";
+import { animateDisclosure, cancelDisclosure } from "../../components/disclosure.ts";
 import { HeaderTrail } from "../../components/header-trail.tsx";
 import { PaneResize, paneWidth } from "../../components/pane-resize.tsx";
 import { projectFolderName } from "../../domain/project-groups.ts";
@@ -89,6 +90,9 @@ function displayedProject(previous: Project | undefined, next: Project | undefin
 export function ProjectPage(props: SessionListProps & {
   id: string; app: ApplicationActions; documents: ReturnType<typeof createDocumentWorkspace>;
 }) {
+  let page!: HTMLElement;
+  onMount(() => animateDisclosure(page, true, {}));
+  onCleanup(() => cancelDisclosure(page));
   let viewport!: HTMLDivElement;
   const showScrollbar = createScrollIndicator();
   let toolbar!: HTMLDivElement;
@@ -167,7 +171,7 @@ export function ProjectPage(props: SessionListProps & {
       <SessionList projectId={props.id} actions={props.actions} selectCreation={props.selectCreation} />
     </div>
   </PlanSection>;
-  return <section id="project-page" class="page-panel project-page" aria-labelledby={editor() ? "document-crumb" : "project-heading"}
+  return <section ref={page} id="project-page" class="page-panel project-page" aria-labelledby={editor() ? "document-crumb" : "project-heading"}
     data-folder-color={appearance().color}>
     <Show keyed when={editor()}>{draft =>
       <DocumentPage draft={draft} projectName={title()} projectIcon={appearance().icon} close={closeDocument} copy={props.app.copy} />

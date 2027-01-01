@@ -121,7 +121,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
     (key, names) => dropImageDraftMarkers(state.drafts, key, names, state.selection?.id ?? activeDraft()?.id, ui.message));
   const renderDraftIndicator = (id: string) => registry.draftIndicator(id, state, ui, images);
   new RichInput(ui.message, document.getElementById("message-rich")!, images, layout, notify);
-  const sessionTools = new SessionToolsController(request, layout, disconnect, notify);
+  const sessionTools = new SessionToolsController(request, layout, disconnect, () => manualRefresh({ sessions: true }));
   const timeline = new TimelineController({
     ui, request, render, notify, onChange: () => { controls(); pageState?.schedule(); },
     onAgentsChange: snapshot => {
@@ -211,7 +211,7 @@ export function startApplication(sessionViewport: HTMLElement, confirmSignOut: (
   const { closeSelection, messageControls, teamsConnection, issueAgent, sessionCreations, sessionRestart, sessionUserSwitch, openMode, openModel, toggleUsage, closeComposerPanel, applyMode, applyModel, beginTitleEdit, saveAnnotations, reloadAnnotations, contextFor, contextAction, showSelectedMenu, markSessionRead } = createSessionActions({
     setMessagePinned: messagePins.setPinned,
     state, aliases, setProjectColor: projectColors.save, setRead: readMarkers.set, setStarred: favorites.setStarred, ui, layout, render, request, input, timeline, storeDraft, confirmedTarget, notice, notify, disconnect,
-    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
+    rebuildInventory, renderSessions, renderMachines, renderTarget, selectSession, setPage, manualRefresh, submitModel, updateCommand, openInspector: inspector.open,
     selectEmbedded: (id, restored) => selectSession(id, restored, true),
     refreshEmbedded: () => { input.close(); layout.close(); renderTarget(); },
     syncLifecycle: () => requestSync({ sessions: true, commands: true }, 0), invalidateAccount: target => sessionTools.invalidateAccount(target),
